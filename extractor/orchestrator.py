@@ -1,0 +1,187 @@
+import re
+import pdfplumber
+
+from extractor.models import ExtractionResult, FieldValue, MultiCodeField
+from extractor.field_map import FIELD_MAP
+from extractor.fingerprint import detect_vendor, detect_tax_year
+from extractor.page_grouper import group_pages
+from extractor.field_extractor import (
+    find_label_position,
+    find_value_right,
+    find_value_below,
+    extract_box_20_codes,
+)
+from extractor.coordinate_validator import load_bounds, validate_coordinate
+
+# Valid dollar-amount pattern (user-specified).  Applied to every numeric field after
+# extraction so that non-amount strings that slip through Pass 2 ("K-3", "K1", etc.)
+# are treated as empty rather than surfaced as values.
+_DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')
+
+# Fields whose values are identifiers or free text — dollar validation is skipped for these.
+_NON_AMOUNT_FIELDS = frozenset({
+    "partnership_name", "partnership_ein",
+    "partner_name", "partner_ein", "partner_type",
+})
+
+
+def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
+    """Run Pass 3 + Pass 4 over all words. Returns (fields_dict, warnings_list)."""
+    fields = {}
+    warnings = []
+    label_y_map: dict = {}   # field_key -> label mid-y; used for dedup after the main loop
+
+    for field_key, field_def in FIELD_MAP.items():
+        label = field_def["label"]
+        direction = field_def["search_direction"]
+        is_multi = field_def.get("multi_code", False)
+
+        label_bbox = find_label_position(all_words, label)
+        if label_bbox is None:
+            fields[field_key] = FieldValue(value="", confidence="not_found")
+            continue
+
+        label_y_map[field_key] = (label_bbox["top"] + label_bbox["bottom"]) / 2
+
+        if field_key == "box_20" and is_multi:
+            # Extract code-value pairs from the Box 20 section.
+            # Use doctop (document-level y) so multi-page PDFs are handled correctly;
+            # page-local `top` resets to ~0 on each page and would wrongly exclude words.
+            label_doctop = label_bbox.get("doctop", label_bbox["bottom"])
+            section_words = [
+                w for w in all_words
+                if w.get("doctop", w["top"]) > label_doctop
+            ]
+            codes = extract_box_20_codes(section_words)
+            if codes:
+                fields[field_key] = [
+                    MultiCodeField(code=c["code"], value=c["value"], confidence="high")
+                    for c in codes
+                ]
+            else:
+                fields[field_key] = []
+            continue
+
+        if direction == "right":
+            raw_value = find_value_right(all_words, label_bbox)
+        else:
+            raw_value = find_value_below(all_words, label_bbox)
+
+        if not raw_value:
+            fields[field_key] = FieldValue(value="", confidence="not_found")
+            continue
+
+        # Reject values that don't look like dollar amounts for numeric fields.
+        # This catches label fragments ("K-3", "K1") that slip through Pass 2.
+        if field_key not in _NON_AMOUNT_FIELDS and not _DOLLAR_VALUE_RE.match(raw_value):
+            fields[field_key] = FieldValue(value="", confidence="not_found")
+            continue
+
+        # Coordinate validation: only when a calibration file exists.
+        # Without calibration, skip validation and treat all values as high confidence.
+        if bounds is not None:
+            confidence = validate_coordinate(
+                field_key,
+                x=label_bbox["x0"],
+                y=label_bbox["top"],
+                page=1,
+                bounds=bounds,
+            )
+            if confidence == "low":
+                warnings.append(f"low_confidence: {field_key}")
+        else:
+            confidence = "high"
+
+        fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
+
+    # Deduplication pass: when the same dollar amount appears in two consecutive
+    # numeric fields, the earlier field (higher on the page) is the true owner;
+    # the later field received a bleed-through value and should be cleared.
+    ordered_keys = list(FIELD_MAP.keys())
+    for i in range(len(ordered_keys) - 1):
+        k1, k2 = ordered_keys[i], ordered_keys[i + 1]
+        if k1 in _NON_AMOUNT_FIELDS or k2 in _NON_AMOUNT_FIELDS:
+            continue
+        fv1, fv2 = fields.get(k1), fields.get(k2)
+        if not (isinstance(fv1, FieldValue) and fv1.value
+                and isinstance(fv2, FieldValue) and fv2.value
+                and fv1.value == fv2.value):
+            continue
+        if k1 not in label_y_map or k2 not in label_y_map:
+            continue
+        # Whichever field has the HIGHER (smaller y value) label is the true owner.
+        if label_y_map[k1] <= label_y_map[k2]:
+            fields[k2] = FieldValue(value="", confidence="not_found")
+            warnings[:] = [w for w in warnings if w != f"low_confidence: {k2}"]
+        else:
+            fields[k1] = FieldValue(value="", confidence="not_found")
+            warnings[:] = [w for w in warnings if w != f"low_confidence: {k1}"]
+
+    return fields, warnings
+
+
+def extract_k1(pdf_path: str, config_dir: str = "config") -> ExtractionResult:
+    """
+    Run all 4 passes on a PDF and return an ExtractionResult.
+    Never raises — errors are captured in ExtractionResult.errors.
+    """
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            raw_pages = [(i, pdf.pages[i].extract_words()) for i in range(len(pdf.pages))]
+
+            # Pass 1: fingerprint
+            first_page_words = raw_pages[0][1] if raw_pages else []
+            vendor = detect_vendor(first_page_words)
+            tax_year = detect_tax_year(first_page_words)
+
+            # Pass 2: group pages
+            groups = group_pages(raw_pages)
+            if not groups:
+                return ExtractionResult(
+                    source_file=pdf_path, partner_name="", partner_ein="",
+                    partnership_name="", partnership_ein="", tax_year=tax_year,
+                    vendor=vendor, pages_used=[], fields={}, warnings=[],
+                    errors=["No K-1 pages found in PDF"],
+                )
+
+            # Use the first group (one PDF = one K-1 partner).
+            group = groups[0]
+            page_indices = [group.main_page_index] + group.continuation_page_indices
+
+            # Collect all words across the group's pages.
+            all_w = []
+            for idx in page_indices:
+                all_w.extend(raw_pages[idx][1])
+
+            # Pass 3 + 4: extract and validate.
+            bounds = load_bounds(tax_year, config_dir=config_dir)
+            fields, warnings = _extract_fields(all_w, bounds)
+            calibrated = bounds is not None
+
+            partner_name_fv = fields.get("partner_name")
+            partnership_name_fv = fields.get("partnership_name")
+            partner_ein_fv = fields.get("partner_ein")
+            partnership_ein_fv = fields.get("partnership_ein")
+
+            return ExtractionResult(
+                source_file=pdf_path,
+                partner_name=partner_name_fv.value if isinstance(partner_name_fv, FieldValue) else "",
+                partner_ein=partner_ein_fv.value if isinstance(partner_ein_fv, FieldValue) else "",
+                partnership_name=partnership_name_fv.value if isinstance(partnership_name_fv, FieldValue) else "",
+                partnership_ein=partnership_ein_fv.value if isinstance(partnership_ein_fv, FieldValue) else "",
+                tax_year=tax_year,
+                vendor=vendor,
+                pages_used=page_indices,
+                fields=fields,
+                warnings=warnings,
+                errors=[],
+                calibrated=calibrated,
+            )
+
+    except Exception as exc:
+        return ExtractionResult(
+            source_file=pdf_path, partner_name="", partner_ein="",
+            partnership_name="", partnership_ein="", tax_year="unknown",
+            vendor="unknown", pages_used=[], fields={}, warnings=[],
+            errors=[str(exc)],
+        )

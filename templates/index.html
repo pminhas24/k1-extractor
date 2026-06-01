@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>K-1 Extractor</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+
+<!-- Screen 1: Upload -->
+<div id="screen-upload" class="screen active">
+  <h1>K-1 Extractor</h1>
+  <p class="subtitle">Drop your Schedule K-1 PDFs below, then click Process.</p>
+  <div id="drop-zone">
+    <p>Drag &amp; drop PDFs here</p>
+    <p>or</p>
+    <label class="btn-secondary">
+      Browse Files
+      <input type="file" id="file-input" multiple accept=".pdf" style="display:none" />
+    </label>
+    <label class="btn-secondary" style="margin-top:8px">
+      Browse Folder
+      <input type="file" id="folder-input" accept=".pdf"
+             webkitdirectory multiple style="display:none" />
+    </label>
+    <p class="note">Use Chrome or Edge for folder upload support.</p>
+  </div>
+  <ul id="file-list"></ul>
+  <button id="btn-process" class="btn-primary" disabled>Process</button>
+</div>
+
+<!-- Screen 2: Processing -->
+<div id="screen-processing" class="screen">
+  <h1>Processing</h1>
+  <ul id="progress-list"></ul>
+  <button id="btn-to-preview" class="btn-primary" disabled>View Results</button>
+</div>
+
+<!-- Screen 3: Preview & Filter -->
+<div id="screen-preview" class="screen">
+  <h1>Preview &amp; Filter</h1>
+  <div id="field-filter">
+    <strong>Show fields:</strong>
+    <label><input type="checkbox" class="col-toggle" data-col="partner_name" checked> Partner Name</label>
+    <label><input type="checkbox" class="col-toggle" data-col="box_1" checked> Box 1</label>
+    <label><input type="checkbox" class="col-toggle" data-col="box_5" checked> Box 5</label>
+    <label><input type="checkbox" class="col-toggle" data-col="box_9a" checked> Box 9a</label>
+    <label><input type="checkbox" class="col-toggle" data-col="box_12" checked> Box 12</label>
+    <label><input type="checkbox" class="col-toggle" data-col="box_20" checked> Box 20</label>
+    <label><input type="checkbox" class="col-toggle" data-col="capital_ending" checked> Capital (Ending)</label>
+  </div>
+  <div id="table-container"></div>
+  <button id="btn-to-export" class="btn-primary">Export to Excel</button>
+</div>
+
+<!-- Screen 4: Export -->
+<div id="screen-export" class="screen">
+  <h1>Export</h1>
+  <p>Your workbook is ready.</p>
+  <a id="download-link" href="/export" class="btn-primary">Download Excel</a>
+  <br/>
+  <button id="btn-start-over" class="btn-secondary" style="margin-top:16px">Start Over</button>
+</div>
+
+<script src="/static/js/app.js"></script>
+</body>
+</html>
