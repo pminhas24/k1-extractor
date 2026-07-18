@@ -192,16 +192,24 @@ def edit():
     new_value = body["value"]
 
     result = data["results"].get(fid)
-    if result and field_key in result["fields"]:
-        fv = result["fields"][field_key]
-        if isinstance(fv, dict):
-            fv["value"] = new_value
-            fv["corrected"] = True
-        elif isinstance(fv, list) and body.get("code"):
-            for mc in fv:
-                if mc["code"] == body["code"]:
-                    mc["value"] = new_value
-                    mc["corrected"] = True
+    if not result or field_key not in result["fields"]:
+        return jsonify({"error": "unknown file_id or field_key"}), 404
+
+    fv = result["fields"][field_key]
+    if isinstance(fv, list):
+        code = body.get("code")
+        if not code:
+            return jsonify({"error": f"'{field_key}' is a multi-code field; 'code' is required"}), 400
+        for mc in fv:
+            if mc["code"] == code:
+                mc["value"] = new_value
+                mc["corrected"] = True
+                break
+        else:
+            fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
+    else:
+        fv["value"] = new_value
+        fv["corrected"] = True
 
     return jsonify({"ok": True})
 

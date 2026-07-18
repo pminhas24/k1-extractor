@@ -95,6 +95,108 @@ def _make_result(name, ein, box1, source_path):
     }
 
 
+def _seed_box20_result():
+    """Seed the test session with one result carrying box_20 = [Z=12,000, AH=3,500]."""
+    from app import _sessions
+
+    result = _make_result("Zulu Partner", "00-0000009", "45,230", "/tmp/fake/k1.pdf")
+    result["fields"]["box_20"] = [
+        {"code": "Z", "value": "12,000", "confidence": "high", "corrected": False},
+        {"code": "AH", "value": "3,500", "confidence": "high", "corrected": False},
+    ]
+    _sessions["test-session"] = {
+        "uploads": {},
+        "results": {"f1": result},
+        "corrections": {},
+        "status": {"f1": "done"},
+    }
+    return result
+
+
+def test_edit_box20_without_code_returns_error(client):
+    """GOAL item (b) regression: a code-less edit to a list field must be an explicit
+    4xx, not {"ok": true} — the old code silently no-opped and the UI showed the cell
+    as saved while the server kept the old values."""
+    _seed_box20_result()
+
+    resp = client.post(
+        "/edit", json={"file_id": "f1", "field_key": "box_20", "value": "Z=99,999"}
+    )
+    assert 400 <= resp.status_code < 500, "code-less edit to a list field must be rejected"
+    assert json.loads(resp.data).get("ok") is not True
+
+    # Server state must be untouched.
+    preview = json.loads(client.get("/preview").data)
+    box20 = preview[0]["fields"]["box_20"]
+    assert [(mc["code"], mc["value"]) for mc in box20] == [("Z", "12,000"), ("AH", "3,500")]
+    assert all(mc["corrected"] is False for mc in box20)
+
+
+def test_edit_box20_code_updates_only_that_code(client):
+    """GOAL item (b): editing code Z updates Z only; AH untouched; Excel reflects it."""
+    _seed_box20_result()
+
+    resp = client.post(
+        "/edit",
+        json={"file_id": "f1", "field_key": "box_20", "code": "Z", "value": "15,000"},
+    )
+    assert resp.status_code == 200
+
+    preview = json.loads(client.get("/preview").data)
+    box20 = {mc["code"]: mc for mc in preview[0]["fields"]["box_20"]}
+    assert box20["Z"]["value"] == "15,000"
+    assert box20["Z"]["corrected"] is True
+    assert box20["AH"]["value"] == "3,500"
+    assert box20["AH"]["corrected"] is False
+    assert preview[0]["fields"]["box_1"]["value"] == "45,230"
+
+    from openpyxl import load_workbook
+
+    resp = client.get("/export")
+    wb = load_workbook(io.BytesIO(resp.data))
+    ws = wb["Analysis"]
+    headers = [c.value for c in ws[1]]
+    box20_col = headers.index("Box 20: Other Information")
+    row = next(ws.iter_rows(min_row=2, values_only=True))
+    assert row[box20_col] == "Z=15,000; AH=3,500"
+
+
+def test_edit_box20_unknown_code_is_added_not_silently_dropped(client):
+    """GOAL item (b): an edit naming a code not yet in the list must never be a silent
+    no-op — this server supports it by appending the new code as corrected."""
+    _seed_box20_result()
+
+    resp = client.post(
+        "/edit",
+        json={"file_id": "f1", "field_key": "box_20", "code": "V", "value": "500"},
+    )
+    assert resp.status_code == 200
+
+    preview = json.loads(client.get("/preview").data)
+    box20 = {mc["code"]: mc for mc in preview[0]["fields"]["box_20"]}
+    assert "V" in box20, "new code must be appended, not silently dropped"
+    assert box20["V"]["value"] == "500"
+    assert box20["V"]["corrected"] is True
+    assert box20["Z"]["value"] == "12,000"
+    assert box20["AH"]["value"] == "3,500"
+
+
+def test_edit_unknown_file_or_field_returns_404(client):
+    """GOAL item (b): the server must never answer {"ok": true} for an edit it did not
+    apply — unknown file_id or field_key is an explicit 404."""
+    _seed_box20_result()
+
+    resp = client.post(
+        "/edit", json={"file_id": "nope", "field_key": "box_1", "value": "1"}
+    )
+    assert resp.status_code == 404
+
+    resp = client.post(
+        "/edit", json={"file_id": "f1", "field_key": "box_99", "value": "1"}
+    )
+    assert resp.status_code == 404
+
+
 def test_edit_targets_correct_file_when_order_scrambled(client):
     """GOAL item (a): /preview must expose each result's file_id, and an edit must
     land on the intended file even when results insertion order differs from upload

@@ -168,27 +168,44 @@ async function renderPreview() {
     cell.addEventListener('blur', async () => {
       const rIdx = parseInt(cell.dataset.rid);
       const key = cell.dataset.key;
-      const value = cell.textContent.trim();
+      const text = cell.textContent.trim();
       const result = previewData[rIdx];
       const fileId = result.file_id;
 
-      await fetch('/edit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file_id: fileId, field_key: key, value }),
-      });
-
-      // Update in-memory state so re-renders reflect the edit
-      if (previewData[rIdx] && previewData[rIdx].fields[key]) {
-        const fv = previewData[rIdx].fields[key];
-        if (typeof fv === 'object' && !Array.isArray(fv)) {
-          fv.value = value;
-          fv.corrected = true;
+      let accepted = true;
+      if (Array.isArray(result.fields[key])) {
+        // Multi-code cell: text must be "CODE=value; CODE=value; …" — one /edit per code.
+        const pairs = text ? text.split(';').map(s => s.trim()).filter(Boolean) : [];
+        const edits = [];
+        for (const pair of pairs) {
+          const eq = pair.indexOf('=');
+          if (eq <= 0) { accepted = false; break; }  // unparseable — reject, don't guess
+          edits.push({ code: pair.slice(0, eq).trim().toUpperCase(), value: pair.slice(eq + 1).trim() });
         }
+        if (accepted) {
+          for (const { code, value } of edits) {
+            const resp = await fetch('/edit', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ file_id: fileId, field_key: key, code, value }),
+            });
+            if (!resp.ok) { accepted = false; break; }
+          }
+        }
+      } else {
+        const resp = await fetch('/edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file_id: fileId, field_key: key, value: text }),
+        });
+        accepted = resp.ok;
       }
 
-      cell.classList.remove('amber', 'not-found');
-      cell.style.background = '#d1fae5';
+      // Re-render from the server so the table shows exactly what /preview holds —
+      // a rejected edit visibly reverts instead of turning green.
+      await renderPreview();
+      const freshCell = tableContainer.querySelector(`td[data-rid="${rIdx}"][data-key="${key}"]`);
+      if (freshCell) freshCell.style.background = accepted ? '#d1fae5' : '#fecaca';
     });
   });
 }

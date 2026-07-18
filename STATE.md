@@ -6,11 +6,11 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** (a) complete — awaiting user go-ahead before starting (b)
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ☐ not started | c: ☐ not started | d: ☐ not started | e: ☐ not started
-- **Last full `pytest` result:** 52/52 passing (2026-07-17; 51 baseline + 1 new adversarial /edit test)
-- **Last verifier verdict:** PASS on item (a), 2026-07-17
-- **Next action:** Item (b) — Box 20 inline edit per-code save. Do NOT start until user confirms.
+- **Active item:** (b) complete — awaiting user go-ahead before starting (c)
+- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ☐ not started | d: ☐ not started | e: ☐ not started
+- **Last full `pytest` result:** 56/56 passing (2026-07-17; 52 after item (a) + 4 new /edit tests)
+- **Last verifier verdict:** PASS on item (b), 2026-07-17
+- **Next action:** Item (c) — multi-partner PDFs extract ALL partners. Do NOT start until user confirms.
 
 ## Facts learned
 
@@ -24,6 +24,15 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - 2026-07-17: `/preview` now returns `file_id` on every result
   (`{**result, "file_id": fid}`); frontend edit handler uses `result.file_id` directly.
   Any future serialization change must preserve this key.
+- 2026-07-17: Item (b) — the server's with-code list branch in `/edit` always worked;
+  the real bugs were (1) the frontend never sent `code` and (2) three silent-no-op
+  200 paths (code-less list edit, unknown code, unknown file_id/field_key). `/edit`
+  contract now: 404 unknown file/field, 400 code-less list edit, unknown code is
+  APPENDED as corrected (the "supported" branch of GOAL's supported-or-rejected rule).
+- 2026-07-17: Frontend multi-code cells are edited as free text "CODE=value; CODE=value";
+  the blur handler parses pairs, uppercases codes, sends one /edit per pair, and always
+  re-renders from a fresh /preview so the table can never show state the server rejected.
+  Item (e) should reuse this path unchanged — it is not box_20-specific.
 
 ## Lessons
 
