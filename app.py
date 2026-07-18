@@ -176,7 +176,9 @@ def status():
 @app.route("/preview")
 def preview():
     data = _get_session()
-    return jsonify(list(data["results"].values()))
+    return jsonify([
+        {**result, "file_id": fid} for fid, result in data["results"].items()
+    ])
 
 
 @app.route("/edit", methods=["POST"])

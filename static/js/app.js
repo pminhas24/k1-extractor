@@ -50,8 +50,7 @@ dropZone.addEventListener('drop', e => {
 const progressList = document.getElementById('progress-list');
 const btnToPreview = document.getElementById('btn-to-preview');
 
-let fileIdMap = {};  // file_id -> filename
-let fileIds = [];    // ordered array of file_ids from /upload response
+let fileIdMap = {};  // file_id -> filename (used for the processing progress list)
 let pollingInterval = null;
 
 btnProcess.addEventListener('click', async () => {
@@ -65,8 +64,6 @@ btnProcess.addEventListener('click', async () => {
 
   const uploadResp = await fetch('/upload', { method: 'POST', body: formData });
   const { file_ids } = await uploadResp.json();
-
-  fileIds = file_ids;  // store ordered array
 
   selectedFiles.forEach((f, i) => {
     fileIdMap[file_ids[i]] = f.name;
@@ -173,8 +170,7 @@ async function renderPreview() {
       const key = cell.dataset.key;
       const value = cell.textContent.trim();
       const result = previewData[rIdx];
-      const fileId = Object.keys(fileIdMap).find(id => fileIdMap[id] === result.source_file)
-        || fileIds[rIdx];
+      const fileId = result.file_id;
 
       await fetch('/edit', {
         method: 'POST',
