@@ -120,16 +120,58 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
     return fields, warnings
 
 
-def extract_k1(pdf_path: str, config_dir: str = "config") -> ExtractionResult:
+def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds) -> ExtractionResult:
+    """Run Pass 3 + 4 over one page group's words only (no cross-partner bleed)."""
+    page_indices = [group.main_page_index] + group.continuation_page_indices
+
+    all_w = []
+    for idx in page_indices:
+        all_w.extend(raw_pages[idx][1])
+
+    fields, warnings = _extract_fields(all_w, bounds)
+
+    partner_name_fv = fields.get("partner_name")
+    partnership_name_fv = fields.get("partnership_name")
+    partner_ein_fv = fields.get("partner_ein")
+    partnership_ein_fv = fields.get("partnership_ein")
+
+    return ExtractionResult(
+        source_file=pdf_path,
+        partner_name=partner_name_fv.value if isinstance(partner_name_fv, FieldValue) else "",
+        partner_ein=partner_ein_fv.value if isinstance(partner_ein_fv, FieldValue) else "",
+        partnership_name=partnership_name_fv.value if isinstance(partnership_name_fv, FieldValue) else "",
+        partnership_ein=partnership_ein_fv.value if isinstance(partnership_ein_fv, FieldValue) else "",
+        tax_year=tax_year,
+        vendor=vendor,
+        pages_used=page_indices,
+        fields=fields,
+        warnings=warnings,
+        errors=[],
+        calibrated=bounds is not None,
+    )
+
+
+def _error_result(pdf_path: str, message: str, vendor: str = "unknown",
+                  tax_year: str = "unknown") -> ExtractionResult:
+    return ExtractionResult(
+        source_file=pdf_path, partner_name="", partner_ein="",
+        partnership_name="", partnership_ein="", tax_year=tax_year,
+        vendor=vendor, pages_used=[], fields={}, warnings=[],
+        errors=[message],
+    )
+
+
+def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
     """
-    Run all 4 passes on a PDF and return an ExtractionResult.
-    Never raises — errors are captured in ExtractionResult.errors.
+    Run all 4 passes on a PDF and return one ExtractionResult per K-1 page group,
+    so combined PDFs from a partnership yield every partner.
+    Never raises — errors are captured per-result; always returns >= 1 result.
     """
     try:
         with pdfplumber.open(pdf_path) as pdf:
             raw_pages = [(i, pdf.pages[i].extract_words()) for i in range(len(pdf.pages))]
 
-            # Pass 1: fingerprint
+            # Pass 1: fingerprint (document-level: vendor banner and year are per-file)
             first_page_words = raw_pages[0][1] if raw_pages else []
             vendor = detect_vendor(first_page_words)
             tax_year = detect_tax_year(first_page_words)
@@ -137,51 +179,29 @@ def extract_k1(pdf_path: str, config_dir: str = "config") -> ExtractionResult:
             # Pass 2: group pages
             groups = group_pages(raw_pages)
             if not groups:
-                return ExtractionResult(
-                    source_file=pdf_path, partner_name="", partner_ein="",
-                    partnership_name="", partnership_ein="", tax_year=tax_year,
-                    vendor=vendor, pages_used=[], fields={}, warnings=[],
-                    errors=["No K-1 pages found in PDF"],
-                )
+                return [_error_result(pdf_path, "No K-1 pages found in PDF",
+                                      vendor=vendor, tax_year=tax_year)]
 
-            # Use the first group (one PDF = one K-1 partner).
-            group = groups[0]
-            page_indices = [group.main_page_index] + group.continuation_page_indices
-
-            # Collect all words across the group's pages.
-            all_w = []
-            for idx in page_indices:
-                all_w.extend(raw_pages[idx][1])
-
-            # Pass 3 + 4: extract and validate.
             bounds = load_bounds(tax_year, config_dir=config_dir)
-            fields, warnings = _extract_fields(all_w, bounds)
-            calibrated = bounds is not None
 
-            partner_name_fv = fields.get("partner_name")
-            partnership_name_fv = fields.get("partnership_name")
-            partner_ein_fv = fields.get("partner_ein")
-            partnership_ein_fv = fields.get("partnership_ein")
-
-            return ExtractionResult(
-                source_file=pdf_path,
-                partner_name=partner_name_fv.value if isinstance(partner_name_fv, FieldValue) else "",
-                partner_ein=partner_ein_fv.value if isinstance(partner_ein_fv, FieldValue) else "",
-                partnership_name=partnership_name_fv.value if isinstance(partnership_name_fv, FieldValue) else "",
-                partnership_ein=partnership_ein_fv.value if isinstance(partnership_ein_fv, FieldValue) else "",
-                tax_year=tax_year,
-                vendor=vendor,
-                pages_used=page_indices,
-                fields=fields,
-                warnings=warnings,
-                errors=[],
-                calibrated=calibrated,
-            )
+            results = []
+            for group in groups:
+                try:
+                    results.append(
+                        _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds)
+                    )
+                except Exception as exc:  # one bad partner must not drop the others
+                    results.append(_error_result(pdf_path, str(exc),
+                                                 vendor=vendor, tax_year=tax_year))
+            return results
 
     except Exception as exc:
-        return ExtractionResult(
-            source_file=pdf_path, partner_name="", partner_ein="",
-            partnership_name="", partnership_ein="", tax_year="unknown",
-            vendor="unknown", pages_used=[], fields={}, warnings=[],
-            errors=[str(exc)],
-        )
+        return [_error_result(pdf_path, str(exc))]
+
+
+def extract_k1(pdf_path: str, config_dir: str = "config") -> ExtractionResult:
+    """
+    Original single-result contract: the first K-1 in the PDF.
+    Never raises — errors are captured in ExtractionResult.errors.
+    """
+    return extract_all_k1s(pdf_path, config_dir=config_dir)[0]

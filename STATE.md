@@ -6,11 +6,12 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** (b) complete — awaiting user go-ahead before starting (c)
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ☐ not started | d: ☐ not started | e: ☐ not started
-- **Last full `pytest` result:** 56/56 passing (2026-07-17; 52 after item (a) + 4 new /edit tests)
-- **Last verifier verdict:** PASS on item (b), 2026-07-17
-- **Next action:** Item (c) — multi-partner PDFs extract ALL partners. Do NOT start until user confirms.
+- **Active item:** (d) — real fixture PDFs + E2E tests (user authorized c→d→e run 2026-07-17)
+- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ☐ in progress | e: ☐ not started
+- **Last full `pytest` result:** 59/59 passing (2026-07-17; 56 after item (b) + 3 multi-partner tests)
+- **Last verifier verdict:** PASS on item (c), 2026-07-17
+- **Next action:** Item (d) — extend tests/pdfs/generate_fixtures.py with per-vendor +
+  generic + continuation-page fixtures, E2E tests with exact value assertions.
 
 ## Facts learned
 
@@ -29,6 +30,17 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   200 paths (code-less list edit, unknown code, unknown file_id/field_key). `/edit`
   contract now: 404 unknown file/field, 400 code-less list edit, unknown code is
   APPENDED as corrected (the "supported" branch of GOAL's supported-or-rejected rule).
+- 2026-07-17: Fixture-PDF layout rules that make the extractor work (tests/pdfs/
+  generate_fixtures.py): "right" values go on the SAME baseline right of the label
+  (find_value_right Pass 2 — Pass 1 needs a 0.5-10pt y-offset and is skipped for
+  same-line); "below" values must sit within the label's horizontal span ±15pt;
+  rows ≥20pt apart prevent cross-box bleed; every amount must be unique per partner
+  or the orchestrator dedup pass clears the lower field. Raw PDF 1.4 + uncompressed
+  streams + base-14 Helvetica is enough for pdfplumber; generator is byte-for-byte
+  deterministic.
+- 2026-07-17: Multi-partner results are keyed "fid:1", "fid:2"… in app._sessions
+  (single-partner keeps plain fid); /status stays keyed by upload fid with
+  worst-of-partners status (error > warning > done).
 - 2026-07-17: Frontend multi-code cells are edited as free text "CODE=value; CODE=value";
   the blur handler parses pairs, uppercases codes, sends one /edit per pair, and always
   re-renders from a fresh /preview so the table can never show state the server rejected.

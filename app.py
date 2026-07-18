@@ -10,7 +10,7 @@ from flask import (
     Flask, request, jsonify, session, send_file, render_template
 )
 from werkzeug.utils import secure_filename
-from extractor.orchestrator import extract_k1
+from extractor.orchestrator import extract_all_k1s
 from extractor.models import FieldValue, MultiCodeField
 from excel.workbook_builder import build_workbook
 
@@ -142,12 +142,20 @@ def extract():
                 continue
             data["status"][fid] = "extracting"
             try:
-                result = extract_k1(upload_info["path"])
-                result_dict = _result_to_dict(result)
-                data["results"][fid] = result_dict
-                if result.errors:
+                # One PDF can hold several K-1s; store one result per partner.
+                # A single-partner file keeps its upload fid as the result key;
+                # multi-partner files get "fid:1", "fid:2", … so each row in
+                # /preview is independently addressable by /edit.
+                results = extract_all_k1s(upload_info["path"])
+                result_ids = (
+                    [fid] if len(results) == 1
+                    else [f"{fid}:{i + 1}" for i in range(len(results))]
+                )
+                for rid, result in zip(result_ids, results):
+                    data["results"][rid] = _result_to_dict(result)
+                if any(r.errors for r in results):
                     data["status"][fid] = "error"
-                elif result.warnings:
+                elif any(r.warnings for r in results):
                     data["status"][fid] = "warning"
                 else:
                     data["status"][fid] = "done"
