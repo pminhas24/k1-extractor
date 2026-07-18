@@ -6,12 +6,16 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** (d) — real fixture PDFs + E2E tests (user authorized c→d→e run 2026-07-17)
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ☐ in progress | e: ☐ not started
-- **Last full `pytest` result:** 59/59 passing (2026-07-17; 56 after item (b) + 3 multi-partner tests)
-- **Last verifier verdict:** PASS on item (c), 2026-07-17
-- **Next action:** Item (d) — extend tests/pdfs/generate_fixtures.py with per-vendor +
-  generic + continuation-page fixtures, E2E tests with exact value assertions.
+- **Active item:** PAUSED 2026-07-17 (user out of credits) — next up: (e) multi-code
+  extraction for boxes 11/13/14/15/17/18/19. Item (e) NOT started: no code, no tests,
+  no fixture changes for it yet.
+- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ☐ in progress
+- **Last full `pytest` result:** 67/67 passing (2026-07-17; 59 after item (c) + 8 E2E fixture tests)
+- **Last verifier verdict:** PASS on item (d), 2026-07-17
+- **Next action:** Item (e) — generalize code/value-list extraction to every
+  multi_code field, bounded per section; uniform Excel//preview//edit handling;
+  extend generator with box_14 + one other multi-code box fixture (NEW file, never
+  overwrite committed fixtures).
 
 ## Facts learned
 
@@ -38,6 +42,11 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   or the orchestrator dedup pass clears the lower field. Raw PDF 1.4 + uncompressed
   streams + base-14 Helvetica is enough for pdfplumber; generator is byte-for-byte
   deterministic.
+- 2026-07-17: Fixture PDFs are text-classified by git (uncompressed streams, no NUL
+  bytes) — .gitattributes `*.pdf binary` prevents CRLF corruption on checkout. When
+  extending the generator, only ADD specs; never touch k1_page/build_pdf code paths,
+  so committed fixtures stay byte-identical (hard constraint 5). Verify with
+  `git hash-object --no-filters <pdf>` == `git rev-parse HEAD:<pdf>`.
 - 2026-07-17: Multi-partner results are keyed "fid:1", "fid:2"… in app._sessions
   (single-partner keeps plain fid); /status stays keyed by upload fid with
   worst-of-partners status (error > warning > done).

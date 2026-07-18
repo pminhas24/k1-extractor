@@ -1,0 +1,3 @@
+# Fixture PDFs use uncompressed text streams and contain no NUL bytes, so git
+# would otherwise treat them as text and CRLF-mangle them on checkout.
+*.pdf binary

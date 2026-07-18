@@ -146,11 +146,62 @@ MULTI_PARTNER = [
 ]
 
 
+def _single_partner(slug, ssn, ein, box1, box20, capital_ending):
+    title = slug.capitalize()
+    return {
+        "partnership_name": f"Test Partnership {title} LLC",
+        "partnership_ein": ein,
+        "partner_ssn": ssn,
+        "partner_name": f"Test Partner {title}",
+        "box_1": box1,
+        "capital_ending": capital_ending,
+        "box_20": box20,
+    }
+
+
+# One fixture per vendor fingerprint (extractor/fingerprint.py) plus a generic
+# fixture with no vendor string at all.
+SINGLE_PARTNERS = {
+    "drake.pdf": (
+        _single_partner("drake", "000-44-0001", "00-2222201", "1,100",
+                        [("Z", "12,000"), ("AH", "3,500")], "51,000"),
+        "Drake Software 2024",
+    ),
+    "ultratax.pdf": (
+        _single_partner("ultratax", "000-44-0002", "00-2222202", "2,100",
+                        [("A", "800"), ("Z", "14,000")], "52,000"),
+        "UltraTax CS",
+    ),
+    "proconnect.pdf": (
+        _single_partner("proconnect", "000-44-0003", "00-2222203", "3,100",
+                        [("Z", "16,000")], "53,000"),
+        "Intuit ProConnect Tax",
+    ),
+    "lacerte.pdf": (
+        _single_partner("lacerte", "000-44-0004", "00-2222204", "4,100",
+                        [("B", "900"), ("AH", "2,700")], "54,000"),
+        "Intuit Lacerte Tax",
+    ),
+    "gosystem.pdf": (
+        _single_partner("gosystem", "000-44-0005", "00-2222205", "5,100",
+                        [("Z", "18,000")], "55,000"),
+        "Thomson Reuters GoSystem Tax RS",
+    ),
+    "generic.pdf": (
+        _single_partner("generic", "000-44-0006", "00-2222206", "6,100",
+                        [("AH", "4,400")], "56,000"),
+        None,
+    ),
+}
+
+
 def generate_all(out_dir=None):
     out_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     fixtures = {
         "multi_partner.pdf": build_pdf([k1_page(p) for p in MULTI_PARTNER]),
     }
+    for name, (partner, vendor_line) in SINGLE_PARTNERS.items():
+        fixtures[name] = build_pdf([k1_page(partner, vendor_line=vendor_line)])
     for name, data in fixtures.items():
         with open(os.path.join(out_dir, name), "wb") as f:
             f.write(data)
