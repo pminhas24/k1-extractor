@@ -13,7 +13,10 @@ _APOSTROPHE_NORM = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'"
 _AMOUNT_RE = re.compile(r"^\(\d[\d,]*\)$|^-?\d{1,3}(,\d{3})+$|^0$")
 
 # Matches IRS box-number tokens ("1", "9a", "14", "4c", etc.) to filter from fallback results.
-_BOX_NUM_RE = re.compile(r"^\d{1,2}[a-c]?$", re.IGNORECASE)
+# IRS K-1 box numbers run 1-20 and are never "0" — "0" is excluded so a legitimate
+# zero-dollar value (a common real value, e.g. an unused capital-account line) is never
+# mistaken for a box-number label bleeding through.
+_BOX_NUM_RE = re.compile(r"^(?:[1-9]|1[0-9]|20)[a-c]?$", re.IGNORECASE)
 
 
 def _normalize(text: str) -> str:

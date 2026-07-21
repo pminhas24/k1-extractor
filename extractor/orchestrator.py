@@ -113,9 +113,13 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
         if k1 in _NON_AMOUNT_FIELDS or k2 in _NON_AMOUNT_FIELDS:
             continue
         fv1, fv2 = fields.get(k1), fields.get(k2)
+        # "0" is excluded from dedup: it's an extremely common legitimate value
+        # across many unrelated boxes, unlike a specific nonzero dollar amount
+        # repeating by coincidence, which is what this pass exists to catch.
         if not (isinstance(fv1, FieldValue) and fv1.value
                 and isinstance(fv2, FieldValue) and fv2.value
-                and fv1.value == fv2.value):
+                and fv1.value == fv2.value
+                and fv1.value != "0"):
             continue
         if k1 not in label_y_map or k2 not in label_y_map:
             continue

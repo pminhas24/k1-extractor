@@ -6,13 +6,19 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** DONE — all of GOAL.md (a) through (e) are verifier-PASSED. Nothing
-  left to do; the loop's definition-of-done is met.
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 84/84 passing (2026-07-20)
-- **Last verifier verdict:** PASS on item (e), 2026-07-20 — final item, loop complete.
-- **Next action:** none. If GOAL.md is ever extended with new items, resume the same
+- **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
+  verifier-PASSED and committed. Nothing left to do.
+- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
+- **Last full `pytest` result:** 88/88 passing (2026-07-20)
+- **Last verifier verdict:** PASS on the zero-value bugfix, 2026-07-20.
+- **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
+- **Known gap (not fixed, out of scope):** `field_map.py` has no field for K-1 Item I1
+  ("What type of entity is this partner?" — Individual/Corporation/LLC/etc). The
+  existing `partner_type` field maps to Item H ("General partner or LLC member-manager
+  / Limited partner or other LLC member") — a different line entirely. If "Partner
+  Type" meaning I1 is ever requested, it needs a NEW field_map.py entry, not a rename
+  of `partner_type`.
 
 ## Facts learned
 
@@ -70,6 +76,31 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   tests/pdfs/generate_fixtures.py` without sys.path tricks). Verified byte-identical
   regeneration of all pre-existing fixtures via `git hash-object` before/after. New fixture
   `multi_code_boxes.pdf` (box_14 + box_18 adjacent, proves no cross-box leak end-to-end).
+
+- 2026-07-20: Root cause of the "0 treated as absent" bug: `field_extractor.py`'s
+  `_BOX_NUM_RE` (`^\d{1,2}[a-c]?$`) exists to filter out box-number labels ("14", "9a")
+  bleeding through as values, but it also matched the bare string "0" — so any field
+  whose real value is 0 (e.g. `capital_other`, or any "right"-direction numeric field)
+  got silently filtered out of both passes of `find_value_right` and came back as
+  `not_found`. Fix: IRS K-1 box numbers only run 1-20 and are never 0, so the regex was
+  tightened to `^(?:[1-9]|1[0-9]|20)[a-c]?$` — "0" no longer collides with box-number
+  filtering. This was NOT a `if value:`-style truthy bug (raw extracted values are
+  always non-empty strings like `"0"`, which is truthy) — it was a regex over-match
+  with the same practical effect.
+- 2026-07-20: Second-order form of the same bug class: `orchestrator.py`'s
+  bleed-through dedup pass (`_extract_fields`, ~line 108) clears a field to not_found
+  when it has the SAME value as the adjacent field, on the theory that repeated
+  non-blank amounts are usually one value bleeding into two boxes. But "0" is an
+  extremely common LEGITIMATE value across many unrelated boxes on a real K-1 (most
+  boxes are usually 0) — so before the fix, two genuinely-zero adjacent boxes would
+  trigger a false-positive dedup and one would wrongly be cleared. Fixed by excluding
+  `fv1.value == "0"` from the dedup trigger condition.
+- 2026-07-20: `excel/workbook_builder.py`'s `field_val.value if field_val.value else
+  "—"` and `static/js/app.js`'s `fv.value || '—'` were checked and are SAFE despite
+  being truthy checks — extracted values are always strings, and the string `"0"` is
+  truthy in both Python and JS, so these don't need `is not None`/`!== null` guards.
+  Only fix a truthy check here if a value is ever stored as an actual int/float 0
+  instead of the string `"0"`.
 
 ## Lessons
 
