@@ -108,8 +108,17 @@ def k1_page(partner, vendor_line=None):
         if key in partner:
             lines.append((36, y, f"{label} {partner[key]}"))
             y += 20
-    for key, label in (("box_14", "Self-employment earnings (loss)"),
-                       ("box_20", "Other information")):
+    multi_code_rows = [
+        ("box_11", "Other income (loss)"),
+        ("box_13", "Other deductions"),
+        ("box_14", "Self-employment earnings (loss)"),
+        ("box_15", "Credits"),
+        ("box_17", "Alternative minimum tax (AMT) items"),
+        ("box_18", "Tax-exempt income and nondeductible expenses"),
+        ("box_19", "Distributions"),
+        ("box_20", "Other information"),
+    ]
+    for key, label in multi_code_rows:
         if key in partner:
             lines.append((36, y, label))
             y += 20
@@ -195,10 +204,25 @@ SINGLE_PARTNERS = {
 }
 
 
+# GOAL item (e): a fixture exercising two multi-code boxes at once (box_14 and
+# box_18), adjacent on the page, to prove sections are bounded and don't bleed.
+MULTI_CODE_PARTNER = {
+    "partnership_name": "Test Partnership Delta LLC",
+    "partnership_ein": "00-2222299",
+    "partner_ssn": "000-44-0099",
+    "partner_name": "Test Partner Delta",
+    "box_1": "7,700",
+    "capital_ending": "57,000",
+    "box_14": [("A", "5,500")],
+    "box_18": [("B", "1,200"), ("C", "800")],
+}
+
+
 def generate_all(out_dir=None):
     out_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     fixtures = {
         "multi_partner.pdf": build_pdf([k1_page(p) for p in MULTI_PARTNER]),
+        "multi_code_boxes.pdf": build_pdf([k1_page(MULTI_CODE_PARTNER)]),
     }
     for name, (partner, vendor_line) in SINGLE_PARTNERS.items():
         fixtures[name] = build_pdf([k1_page(partner, vendor_line=vendor_line)])

@@ -129,9 +129,9 @@ def _build_partner_sheet(ws, result):
 
         for key, defn in section_fields:
             fv = result.fields.get(key)
-            if key == "box_20" and isinstance(fv, list):
+            if isinstance(fv, list):
                 for mc in fv:
-                    label = f"  Box 20 Code {mc.code}"
+                    label = f"  {defn['display_name']} Code {mc.code}"
                     ws.append([label, mc.value])
                     if mc.confidence == "low":
                         ws[ws.max_row][1].fill = _AMBER

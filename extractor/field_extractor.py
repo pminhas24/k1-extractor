@@ -2,7 +2,7 @@ import re
 
 _V_TOLERANCE = 12.0   # points — max vertical offset for same-line check
 _H_TOLERANCE = 15.0   # points — horizontal alignment tolerance for "below" search
-_BOX20_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")
+_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")
 
 # IRS K-1 PDFs use Unicode curly apostrophes; normalise to ASCII before matching.
 _APOSTROPHE_NORM = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'"})
@@ -123,16 +123,18 @@ def _words_to_lines(words: list) -> list:
     return lines
 
 
-def extract_box_20_codes(section_words: list) -> list:
+def extract_multi_code_pairs(section_words: list) -> list:
     """
-    Extract code-value pairs from a Box 20 section.
+    Extract code-value pairs from a multi-code field's section (e.g. boxes 11, 13,
+    14, 15, 17, 18, 19, 20).
 
-    Expects words from the Box 20 section (below the 'Other information' label).
+    Expects words already bounded to that field's section (below its label, and
+    above the next field's label, so codes never bleed across boxes).
     Returns list of {'code': str, 'value': str}.
     """
     results = []
     for line in _words_to_lines(section_words):
-        match = _BOX20_CODE_RE.match(line.strip())
+        match = _MULTI_CODE_RE.match(line.strip())
         if match:
             results.append({
                 "code": match.group(1),

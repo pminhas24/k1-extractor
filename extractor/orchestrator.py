@@ -9,7 +9,7 @@ from extractor.field_extractor import (
     find_label_position,
     find_value_right,
     find_value_below,
-    extract_box_20_codes,
+    extract_multi_code_pairs,
 )
 from extractor.coordinate_validator import load_bounds, validate_coordinate
 
@@ -31,35 +31,45 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
     warnings = []
     label_y_map: dict = {}   # field_key -> label mid-y; used for dedup after the main loop
 
+    # Locate every field's label position first. Multi-code sections need to know
+    # where the NEXT field's label sits (in any order) so codes never bleed past it.
+    label_bboxes = {
+        field_key: find_label_position(all_words, field_def["label"])
+        for field_key, field_def in FIELD_MAP.items()
+    }
+    # doctop (document-level y) is used, not page-local `top`, so multi-page PDFs are
+    # handled correctly — `top` resets to ~0 on each page.
+    all_label_doctops = sorted(
+        bbox.get("doctop", bbox["bottom"])
+        for bbox in label_bboxes.values() if bbox is not None
+    )
+
     for field_key, field_def in FIELD_MAP.items():
-        label = field_def["label"]
         direction = field_def["search_direction"]
         is_multi = field_def.get("multi_code", False)
 
-        label_bbox = find_label_position(all_words, label)
+        label_bbox = label_bboxes[field_key]
         if label_bbox is None:
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
         label_y_map[field_key] = (label_bbox["top"] + label_bbox["bottom"]) / 2
 
-        if field_key == "box_20" and is_multi:
-            # Extract code-value pairs from the Box 20 section.
-            # Use doctop (document-level y) so multi-page PDFs are handled correctly;
-            # page-local `top` resets to ~0 on each page and would wrongly exclude words.
+        if is_multi:
+            # Bound the section to [this label, next label found anywhere on the
+            # page) so one box's codes never leak into the following box.
             label_doctop = label_bbox.get("doctop", label_bbox["bottom"])
+            later_doctops = [d for d in all_label_doctops if d > label_doctop]
+            section_end = min(later_doctops) if later_doctops else float("inf")
             section_words = [
                 w for w in all_words
-                if w.get("doctop", w["top"]) > label_doctop
+                if label_doctop < w.get("doctop", w["top"]) < section_end
             ]
-            codes = extract_box_20_codes(section_words)
-            if codes:
-                fields[field_key] = [
-                    MultiCodeField(code=c["code"], value=c["value"], confidence="high")
-                    for c in codes
-                ]
-            else:
-                fields[field_key] = []
+            codes = extract_multi_code_pairs(section_words)
+            fields[field_key] = [
+                MultiCodeField(code=c["code"], value=c["value"], confidence="high")
+                for c in codes
+            ]
             continue
 
         if direction == "right":

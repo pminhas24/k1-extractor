@@ -2,7 +2,7 @@ from extractor.field_extractor import (
     find_label_position,
     find_value_right,
     find_value_below,
-    extract_box_20_codes,
+    extract_multi_code_pairs,
 )
 from tests.conftest import make_word
 
@@ -50,14 +50,14 @@ def test_find_value_below():
     assert value == "1,500"
 
 
-def test_extract_box_20_codes(continuation_page_words):
-    codes = extract_box_20_codes(continuation_page_words)
+def test_extract_multi_code_pairs(continuation_page_words):
+    codes = extract_multi_code_pairs(continuation_page_words)
     assert any(c["code"] == "Z" for c in codes)
     z_entry = next(c for c in codes if c["code"] == "Z")
     assert z_entry["value"] == "12,000"
 
 
-def test_extract_box_20_codes_empty_section():
+def test_extract_multi_code_pairs_empty_section():
     words = [make_word("Other", 36, 200), make_word("information", 70, 200)]
-    codes = extract_box_20_codes(words)
+    codes = extract_multi_code_pairs(words)
     assert codes == []

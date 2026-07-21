@@ -69,6 +69,30 @@ def test_single_partner_fixture_extracts_exact_values(
         assert fv.value == ""
 
 
+def test_multi_code_boxes_fixture_extracts_exact_pairs_no_leak():
+    """GOAL item (e): box_14 and box_18 sit back-to-back on the page; each must
+    extract only its own codes, with no bleed into the other."""
+    path = os.path.join(PDF_DIR, "multi_code_boxes.pdf")
+    assert os.path.exists(path), "fixture missing: multi_code_boxes.pdf (run generate_fixtures.py)"
+
+    result = extract_k1(path)
+
+    assert result.errors == []
+    assert result.partner_name == "Test Partner Delta"
+    assert result.fields["box_1"].value == "7,700"
+    assert result.fields["capital_ending"].value == "57,000"
+
+    box14 = [(mc.code, mc.value) for mc in result.fields["box_14"]]
+    box18 = [(mc.code, mc.value) for mc in result.fields["box_18"]]
+    assert box14 == [("A", "5,500")]
+    assert box18 == [("B", "1,200"), ("C", "800")]
+
+    # box_15's label never appears in this fixture -> not_found, not an empty list.
+    fv = result.fields["box_15"]
+    assert isinstance(fv, FieldValue)
+    assert fv.confidence == "not_found"
+
+
 def test_multi_partner_fixture_absent_fields_are_not_found():
     """The shared 3-partner fixture (item c) has no box_20 section and no capital
     rows — every partner must report them as absent, not bleed a neighbour's value."""

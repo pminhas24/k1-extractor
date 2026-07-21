@@ -6,16 +6,13 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** PAUSED 2026-07-17 (user out of credits) — next up: (e) multi-code
-  extraction for boxes 11/13/14/15/17/18/19. Item (e) NOT started: no code, no tests,
-  no fixture changes for it yet.
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ☐ in progress
-- **Last full `pytest` result:** 67/67 passing (2026-07-17; 59 after item (c) + 8 E2E fixture tests)
-- **Last verifier verdict:** PASS on item (d), 2026-07-17
-- **Next action:** Item (e) — generalize code/value-list extraction to every
-  multi_code field, bounded per section; uniform Excel//preview//edit handling;
-  extend generator with box_14 + one other multi-code box fixture (NEW file, never
-  overwrite committed fixtures).
+- **Active item:** DONE — all of GOAL.md (a) through (e) are verifier-PASSED. Nothing
+  left to do; the loop's definition-of-done is met.
+- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20
+- **Last full `pytest` result:** 84/84 passing (2026-07-20)
+- **Last verifier verdict:** PASS on item (e), 2026-07-20 — final item, loop complete.
+- **Next action:** none. If GOAL.md is ever extended with new items, resume the same
+  RED→fix→green→verify→commit protocol from here.
 
 ## Facts learned
 
@@ -54,6 +51,25 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   the blur handler parses pairs, uppercases codes, sends one /edit per pair, and always
   re-renders from a fresh /preview so the table can never show state the server rejected.
   Item (e) should reuse this path unchanged — it is not box_20-specific.
+- 2026-07-20: `/edit`, `/preview` serialization (`app.py` `_result_to_dict`/`_dict_to_result`),
+  and Excel Analysis/Summary sheets (`workbook_builder.py` `_field_display`/`_field_confidence`)
+  were ALREADY generic on `isinstance(fv, list)` since item (b)/(c) — only two places were
+  still box_20-only: `orchestrator.py`'s extraction branch (`field_key == "box_20"`) and
+  `workbook_builder.py`'s `_build_partner_sheet` label formatting. Both generalized for (e).
+- 2026-07-20: Multi-code section bounding: to stop one box's codes bleeding into the next
+  (e.g. box_14 followed immediately by box_15 on the page), `_extract_fields` now does a
+  first pass locating ALL fields' label positions before extracting any values, then bounds
+  each multi-code section to `(this_label_doctop, next_label_doctop_found_anywhere)`. Renamed
+  `extract_box_20_codes` → `extract_multi_code_pairs` in `field_extractor.py` (function body
+  was already generic; only the name and the orchestrator's `if field_key == "box_20"` gate
+  were box_20-specific).
+- 2026-07-20: `generate_fixtures.py`'s `k1_page()` multi-code loop was hardcoded to only
+  place box_14/box_20 sections; generalized to a `multi_code_rows` list covering all 8
+  multi_code boxes (11/13/14/15/17/18/19/20), driven by literal label strings copied from
+  `field_map.py` (not imported, to keep the generator runnable via `python
+  tests/pdfs/generate_fixtures.py` without sys.path tricks). Verified byte-identical
+  regeneration of all pre-existing fixtures via `git hash-object` before/after. New fixture
+  `multi_code_boxes.pdf` (box_14 + box_18 adjacent, proves no cross-box leak end-to-end).
 
 ## Lessons
 
