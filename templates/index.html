@@ -42,13 +42,9 @@
   <h1>Preview &amp; Filter</h1>
   <div id="field-filter">
     <strong>Show fields:</strong>
-    <label><input type="checkbox" class="col-toggle" data-col="partner_name" checked> Partner Name</label>
-    <label><input type="checkbox" class="col-toggle" data-col="box_1" checked> Box 1</label>
-    <label><input type="checkbox" class="col-toggle" data-col="box_5" checked> Box 5</label>
-    <label><input type="checkbox" class="col-toggle" data-col="box_9a" checked> Box 9a</label>
-    <label><input type="checkbox" class="col-toggle" data-col="box_12" checked> Box 12</label>
-    <label><input type="checkbox" class="col-toggle" data-col="box_20" checked> Box 20</label>
-    <label><input type="checkbox" class="col-toggle" data-col="capital_ending" checked> Capital (Ending)</label>
+    {% for f in field_options %}
+    <label><input type="checkbox" class="col-toggle" data-col="{{ f.key }}" {% if f.default %}checked{% endif %}> {{ f.label }}</label>
+    {% endfor %}
   </div>
   <div id="table-container"></div>
   <button id="btn-to-export" class="btn-primary">Export to Excel</button>
@@ -63,6 +59,9 @@
   <button id="btn-start-over" class="btn-secondary" style="margin-top:16px">Start Over</button>
 </div>
 
+<script>
+  window.FIELD_OPTIONS = {{ field_options | tojson }};
+</script>
 <script src="/static/js/app.js"></script>
 </body>
 </html>

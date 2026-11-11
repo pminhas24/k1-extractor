@@ -17,27 +17,35 @@ PDF_DIR = os.path.join(os.path.dirname(__file__), "pdfs")
 #              box_20 [(code, value), ...], capital_ending)
 SINGLE_PARTNER_FIXTURES = [
     ("drake.pdf", "drake", "000-44-0001", "00-2222201", "1,100",
-     [("Z", "12,000"), ("AH", "3,500")], "51,000"),
+     [("Z", "12,000"), ("AH", "3,500")], "51,000",
+     "Limited liability company member-manager", "Single-member LLC"),
     ("ultratax.pdf", "ultratax", "000-44-0002", "00-2222202", "2,100",
-     [("A", "800"), ("Z", "14,000")], "52,000"),
+     [("A", "800"), ("Z", "14,000")], "52,000",
+     "General partner", "Domestic LLC"),
     ("proconnect.pdf", "proconnect", "000-44-0003", "00-2222203", "3,100",
-     [("Z", "16,000")], "53,000"),
+     [("Z", "16,000")], "53,000",
+     "General partner", "Domestic LLC"),
     ("lacerte.pdf", "lacerte", "000-44-0004", "00-2222204", "4,100",
-     [("B", "900"), ("AH", "2,700")], "54,000"),
+     [("B", "900"), ("AH", "2,700")], "54,000",
+     "General partner", "Domestic LLC"),
     ("gosystem.pdf", "gosystem", "000-44-0005", "00-2222205", "5,100",
-     [("Z", "18,000")], "55,000"),
+     [("Z", "18,000")], "55,000",
+     "General partner", "Domestic LLC"),
     ("generic.pdf", "generic", "000-44-0006", "00-2222206", "6,100",
-     [("AH", "4,400")], "56,000"),
+     [("AH", "4,400")], "56,000",
+     "General partner", "Domestic LLC"),
 ]
 
 
 @pytest.mark.parametrize(
-    "filename,vendor,partner_ssn,partnership_ein,box1,box20,capital_ending",
+    "filename,vendor,partner_ssn,partnership_ein,box1,box20,capital_ending,"
+    "partner_type,entity_type",
     SINGLE_PARTNER_FIXTURES,
     ids=[f[0] for f in SINGLE_PARTNER_FIXTURES],
 )
 def test_single_partner_fixture_extracts_exact_values(
-    filename, vendor, partner_ssn, partnership_ein, box1, box20, capital_ending
+    filename, vendor, partner_ssn, partnership_ein, box1, box20, capital_ending,
+    partner_type, entity_type,
 ):
     path = os.path.join(PDF_DIR, filename)
     assert os.path.exists(path), f"fixture missing: {filename} (run generate_fixtures.py)"
@@ -60,6 +68,17 @@ def test_single_partner_fixture_extracts_exact_values(
     assert got == box20
 
     assert result.fields["capital_ending"].value == capital_ending
+
+    # Regression: Item H (partner_type) and Item I1 (entity_type) are free-text
+    # answers with no digits -- the old same-line fallback required a digit and
+    # silently returned "" for every one of these.
+    assert result.fields["partner_type"].value == partner_type
+    assert result.fields["entity_type"].value == entity_type
+
+    # Regression: Box 12 (Sec. 179 deduction) has no value on any of these
+    # fixtures. It must never pick up a neighbouring box's bare label number.
+    assert result.fields["box_12"].value == ""
+    assert result.fields["box_12"].confidence == "not_found"
 
     # Intentionally absent fields must come back not_found, never a bled value.
     for absent_key in ("box_2", "box_7", "box_9a"):
@@ -106,6 +125,45 @@ def test_multi_partner_fixture_absent_fields_are_not_found():
         box20 = result.fields["box_20"]
         # box_20 label absent -> not_found FieldValue under current serialization.
         assert isinstance(box20, FieldValue) and box20.confidence == "not_found"
+
+
+def test_real_world_layout_fixture_no_label_bleed():
+    """Regression fixture: a real IRS Schedule K-1 (Form 1065) layout (not the
+    synthetic generator's simplified geometry) -- tight line spacing and a
+    two-column Part III where a neighbouring box's label sits on the same row
+    as a free-text answer. Locks in two label-bleed fixes:
+      - Partnership EIN must not swallow the next row's text ("Guaranteed
+        payments for capital ... Schedule K-3 is attached if").
+      - Item I1 entity type must not swallow box 20's label ("Other
+        information") sitting on the same visual row.
+    Box 12 (Sec. 179 deduction) is intentionally blank on this fixture and
+    must never pick up a neighbouring box's bare label number ("21").
+    """
+    path = os.path.join(PDF_DIR, "test_k1_partner3.pdf")
+    assert os.path.exists(path), "fixture missing: tests/pdfs/test_k1_partner3.pdf"
+
+    result = extract_k1(path)
+
+    assert result.errors == []
+    assert result.partnership_name == "Pioneer Valley Ventures LLC"
+    assert result.partnership_ein == "00-1234567"
+    assert result.partner_name == "Ethan K. Wallace"
+    assert result.partner_ein == "000-34-5678"
+
+    assert result.fields["entity_type"].value == "Single-member LLC"
+
+    assert result.fields["box_1"].value == "31,950"
+
+    fv = result.fields["box_12"]
+    assert fv.value == ""
+    assert fv.confidence == "not_found"
+
+    assert result.fields["capital_beginning"].value == "18,500"
+    assert result.fields["capital_contributions"].value == "5,000"
+    assert result.fields["capital_net_income"].value == "31,950"
+    assert result.fields["capital_other"].value == "0"
+    assert result.fields["capital_withdrawals"].value == "(7,500)"
+    assert result.fields["capital_ending"].value == "47,950"
 
 
 def test_generator_is_stdlib_only_and_deterministic(tmp_path):

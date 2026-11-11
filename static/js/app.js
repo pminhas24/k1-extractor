@@ -111,17 +111,10 @@ const btnToExport    = document.getElementById('btn-to-export');
 
 let previewData = [];
 
-const DISPLAY_FIELDS = [
-  { key: 'partner_name',   label: 'Partner Name' },
-  { key: 'partnership_name', label: 'Partnership' },
-  { key: 'tax_year',       label: 'Year' },
-  { key: 'box_1',          label: 'Box 1' },
-  { key: 'box_5',          label: 'Box 5' },
-  { key: 'box_9a',         label: 'Box 9a' },
-  { key: 'box_12',         label: 'Box 12' },
-  { key: 'box_20',         label: 'Box 20' },
-  { key: 'capital_ending', label: 'Capital End' },
-];
+// Sourced from FIELD_MAP (server-rendered into window.FIELD_OPTIONS) so the
+// preview table and the field-filter checkboxes never drift out of sync with
+// what the extractor actually produces.
+const DISPLAY_FIELDS = (window.FIELD_OPTIONS || []).map(f => ({ key: f.key, label: f.label }));
 
 function getFieldValue(result, key) {
   if (['partner_name', 'partnership_name', 'tax_year'].includes(key)) {

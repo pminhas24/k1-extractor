@@ -94,8 +94,10 @@ def k1_page(partner, vendor_line=None):
         (36, 180, "F Name, address, city, state, and ZIP code"),
         (46, 200, partner["partner_name"]),
         (46, 215, "00 Sample Ave, Faketown, ZZ 00000"),
+        (36, 235, f"H General partner or LLC {partner.get('partner_type', 'General partner')}"),
+        (36, 255, f"I1 What type of entity is this partner {partner.get('entity_type', 'Domestic LLC')}"),
     ]
-    y = 250
+    y = 280
     amount_rows = [
         ("box_1", "Ordinary business income (loss)"),
         ("box_5", "Interest income"),
@@ -137,6 +139,8 @@ MULTI_PARTNER = [
         "partner_ssn": "000-11-2345",
         "partner_name": "Test Partner Alpha",
         "box_1": "11,111",
+        "partner_type": "General partner",
+        "entity_type": "Domestic LLC",
     },
     {
         "partnership_name": "Test Partnership Alpha LLC",
@@ -144,6 +148,8 @@ MULTI_PARTNER = [
         "partner_ssn": "000-22-3456",
         "partner_name": "Test Partner Bravo",
         "box_1": "22,222",
+        "partner_type": "Limited partner or other LLC member",
+        "entity_type": "Single-member LLC",
     },
     {
         "partnership_name": "Test Partnership Alpha LLC",
@@ -151,11 +157,14 @@ MULTI_PARTNER = [
         "partner_ssn": "000-33-4567",
         "partner_name": "Test Partner Charlie",
         "box_1": "33,333",
+        "partner_type": "General partner",
+        "entity_type": "Individual",
     },
 ]
 
 
-def _single_partner(slug, ssn, ein, box1, box20, capital_ending):
+def _single_partner(slug, ssn, ein, box1, box20, capital_ending,
+                     partner_type="General partner", entity_type="Domestic LLC"):
     title = slug.capitalize()
     return {
         "partnership_name": f"Test Partnership {title} LLC",
@@ -165,6 +174,8 @@ def _single_partner(slug, ssn, ein, box1, box20, capital_ending):
         "box_1": box1,
         "capital_ending": capital_ending,
         "box_20": box20,
+        "partner_type": partner_type,
+        "entity_type": entity_type,
     }
 
 
@@ -173,7 +184,9 @@ def _single_partner(slug, ssn, ein, box1, box20, capital_ending):
 SINGLE_PARTNERS = {
     "drake.pdf": (
         _single_partner("drake", "000-44-0001", "00-2222201", "1,100",
-                        [("Z", "12,000"), ("AH", "3,500")], "51,000"),
+                        [("Z", "12,000"), ("AH", "3,500")], "51,000",
+                        partner_type="Limited liability company member-manager",
+                        entity_type="Single-member LLC"),
         "Drake Software 2024",
     ),
     "ultratax.pdf": (

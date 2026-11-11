@@ -21,8 +21,15 @@ _DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')
 # Fields whose values are identifiers or free text — dollar validation is skipped for these.
 _NON_AMOUNT_FIELDS = frozenset({
     "partnership_name", "partnership_ein",
-    "partner_name", "partner_ein", "partner_type",
+    "partner_name", "partner_ein", "partner_type", "entity_type",
 })
+
+# Identity fields present on every valid K-1 (unlike box amounts, which are
+# legitimately blank on most returns). A "not_found" result here means the
+# extractor failed to read something that should be on the page, not that the
+# taxpayer left it blank — surfaced as a warning so it doesn't look identical
+# to a correctly-extracted value in the UI.
+_REQUIRED_FIELDS = _NON_AMOUNT_FIELDS
 
 
 def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
@@ -36,6 +43,14 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
     label_bboxes = {
         field_key: find_label_position(all_words, field_def["label"])
         for field_key, field_def in FIELD_MAP.items()
+    }
+    # All words that make up ANY field's label, keyed by owning field, so a
+    # text-value search for one field can exclude every OTHER field's label
+    # words -- stops a neighbouring box's label bleeding into a free-text
+    # answer on the same row in two-column layouts.
+    label_word_ids_by_field = {
+        field_key: {id(w) for w in bbox["words"]}
+        for field_key, bbox in label_bboxes.items() if bbox is not None
     }
     # doctop (document-level y) is used, not page-local `top`, so multi-page PDFs are
     # handled correctly — `top` resets to ~0 on each page.
@@ -73,7 +88,15 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
             continue
 
         if direction == "right":
-            raw_value = find_value_right(all_words, label_bbox)
+            value_type = "text" if field_key in _NON_AMOUNT_FIELDS else "amount"
+            other_label_word_ids = {
+                wid for k, ids in label_word_ids_by_field.items() if k != field_key
+                for wid in ids
+            }
+            raw_value = find_value_right(
+                all_words, label_bbox, value_type=value_type,
+                exclude_word_ids=other_label_word_ids,
+            )
         else:
             raw_value = find_value_below(all_words, label_bbox)
 
@@ -130,6 +153,13 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
         else:
             fields[k1] = FieldValue(value="", confidence="not_found")
             warnings[:] = [w for w in warnings if w != f"low_confidence: {k1}"]
+
+    # Identity fields should never come back not_found on a real K-1; flag it
+    # rather than letting it look identical to a legitimately-blank box amount.
+    for field_key in _REQUIRED_FIELDS:
+        fv = fields.get(field_key)
+        if isinstance(fv, FieldValue) and fv.confidence == "not_found":
+            warnings.append(f"not_found: {field_key} (expected on every K-1)")
 
     return fields, warnings
 

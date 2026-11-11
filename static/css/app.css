@@ -76,8 +76,17 @@ h1 { font-size: 28px; margin-bottom: 8px; }
 .status-warning  { background: #fef3c7; color: #92400e; }
 .status-error    { background: #fee2e2; color: #991b1b; }
 
-#field-filter { margin-bottom: 16px; }
-#field-filter label { margin-right: 12px; font-size: 14px; }
+#field-filter {
+  margin-bottom: 16px;
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 10px 12px;
+  columns: 3 220px;
+}
+#field-filter strong { display: block; margin-bottom: 6px; }
+#field-filter label { display: block; margin-right: 12px; font-size: 13px; break-inside: avoid; }
 
 #table-container { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; background: #fff; font-size: 13px; }

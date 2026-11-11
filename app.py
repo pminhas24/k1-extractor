@@ -1,5 +1,6 @@
 import io
 import os
+import sys
 import shutil
 import uuid
 import tempfile
@@ -12,9 +13,40 @@ from flask import (
 from werkzeug.utils import secure_filename
 from extractor.orchestrator import extract_all_k1s
 from extractor.models import FieldValue, MultiCodeField
+from extractor.field_map import FIELD_MAP
 from excel.workbook_builder import build_workbook
 
-app = Flask(__name__)
+# Columns shown by default in the preview table -- the rest are available in the
+# field-filter panel but start unchecked so the table isn't overwhelming on first view.
+_DEFAULT_VISIBLE_FIELDS = frozenset({
+    "partner_name", "partnership_name", "tax_year",
+    "box_1", "box_5", "box_9a", "box_12", "box_20", "capital_ending",
+})
+
+
+def _field_options() -> list:
+    """All extractable fields (~40 from FIELD_MAP plus tax_year), single source of
+    truth for both the field-filter checkboxes and the preview table's columns --
+    replaces the old hand-maintained 7-field list."""
+    options = [{"key": "tax_year", "label": "Tax Year", "default": True}]
+    for key, field_def in FIELD_MAP.items():
+        options.append({
+            "key": key,
+            "label": field_def["display_name"],
+            "default": key in _DEFAULT_VISIBLE_FIELDS,
+        })
+    return options
+
+# A PyInstaller onefile exe extracts bundled data (templates/, static/) into a
+# temp dir at sys._MEIPASS -- Flask's default template/static path resolution
+# via __name__ doesn't reliably find them there, so point at it explicitly.
+_APP_ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+
+app = Flask(
+    __name__,
+    template_folder=os.path.join(_APP_ROOT, "templates"),
+    static_folder=os.path.join(_APP_ROOT, "static"),
+)
 app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(24))
 
 # In-memory session store keyed by session UUID.
@@ -97,7 +129,7 @@ def _dict_to_result(d: dict):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", field_options=_field_options())
 
 
 @app.route("/reset", methods=["POST"])
@@ -240,6 +272,25 @@ def export():
     )
 
 
+def _find_free_port(preferred: int = 5000) -> int:
+    """Return `preferred` if free, else let the OS assign an ephemeral port."""
+    import socket
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    raise RuntimeError("no free port available")
+
+
 if __name__ == "__main__":
-    threading.Timer(1.0, lambda: webbrowser.open("http://localhost:5000")).start()
-    app.run(port=5000, debug=False)
+    port = _find_free_port(5000)
+    url = f"http://127.0.0.1:{port}"
+    print(f"K-1 Extractor starting at {url}")
+    print("Your browser will open automatically. Close this window to stop the app.")
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    # use_reloader=False: the reloader re-execs sys.executable, which doesn't work
+    # inside a PyInstaller onefile bundle and isn't needed for a packaged app anyway.
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)

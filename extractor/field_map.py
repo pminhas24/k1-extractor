@@ -38,6 +38,12 @@ FIELD_MAP = {
         "section": "Partner Information",
         "search_direction": "right",
     },
+    "entity_type": {
+        "label": "I1 What type of entity is this partner",
+        "display_name": "Entity Type (Item I1)",
+        "section": "Partner Information",
+        "search_direction": "right",
+    },
 
     # --- Part III: Income / Loss ---
     "box_1": {
