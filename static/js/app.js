@@ -10,6 +10,12 @@ function showScreen(name) {
   screens[name].classList.add('active');
 }
 
+// PDF text and filenames are data: escape them before they go into innerHTML.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, c => HTML_ESCAPES[c]);
+}
+
 // ── Upload Screen ──────────────────────────────────────────────
 const dropZone   = document.getElementById('drop-zone');
 const fileInput  = document.getElementById('file-input');
@@ -69,7 +75,7 @@ btnProcess.addEventListener('click', async () => {
     fileIdMap[file_ids[i]] = f.name;
     const li = document.createElement('li');
     li.id = `progress-${file_ids[i]}`;
-    li.innerHTML = `<span>${f.name}</span><span class="status-badge status-pending" id="badge-${file_ids[i]}">Pending</span>`;
+    li.innerHTML = `<span>${escapeHtml(f.name)}</span><span class="status-badge status-pending" id="badge-${file_ids[i]}">Pending</span>`;
     progressList.appendChild(li);
   });
 
@@ -164,7 +170,7 @@ async function renderPreview() {
   });
 
   let html = '<table><thead><tr>';
-  visibleFields.forEach(f => { html += `<th>${f.label}</th>`; });
+  visibleFields.forEach(f => { html += `<th>${escapeHtml(f.label)}</th>`; });
   html += '</tr></thead><tbody>';
 
   previewData.forEach((result, rIdx) => {
@@ -175,7 +181,7 @@ async function renderPreview() {
       const editable = !['partner_name','partnership_name','tax_year'].includes(f.key)
         ? 'contenteditable="true"' : '';
       const title = CONFIDENCE_TITLES[confidence] ? `title="${CONFIDENCE_TITLES[confidence]}"` : '';
-      html += `<td class="${cls}" ${editable} ${title} data-rid="${rIdx}" data-key="${f.key}">${value}</td>`;
+      html += `<td class="${cls}" ${editable} ${title} data-rid="${rIdx}" data-key="${f.key}">${escapeHtml(value)}</td>`;
     });
     html += '</tr>';
   });

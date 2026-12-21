@@ -308,6 +308,8 @@ Wide analytical view: one row per partner, one column per field.
 
 **Amounts:** Written as real numbers by `_write_amount()` with the format `#,##0;(#,##0)`, or `#,##0.00;(#,##0.00)` when the form shows cents. `(7,500)` becomes `-7500`. The partner sheets do the same. Text that is not clearly one amount stays as typed. EINs, SSNs, tax year and the other `_TEXT_FIELD_KEYS` always stay text.
 
+**Text stays text:** Every row is written through `_append()`, so a value or filename starting with `=` is stored as text, never as a formula, and control characters are removed.
+
 **Not-found fields:** Displayed as `"—"`.
 
 ### Sheet 2 — Summary
