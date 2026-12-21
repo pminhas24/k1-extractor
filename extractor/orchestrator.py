@@ -272,10 +272,11 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         else:
             # Items B, E and F: only text inside the item's own area counts.
             right_limit = right_limits[field_key]
-            box_labels = [bb for k, bb in found_labels.items() if k.startswith("box_")]
+            value_labels = [bb for k, bb in found_labels.items()
+                            if k.startswith(("box_", "capital_", "liability_"))]
             lines = text_lines_below(
                 all_words, label_bbox, right_limit,
-                item_area_bottom(printed_words, label_bbox, box_labels, right_limit),
+                item_area_bottom(printed_words, label_bbox, value_labels, right_limit),
                 form_ids=structural_ids)
             texts = [text for text, _ in lines]
             raw_value, cut_off = lines[0] if lines else ("", False)

@@ -258,3 +258,16 @@ def test_unusual_addresses_are_not_names(tmp_path, address):
 @pytest.mark.parametrize("name", ["Test Person, MD", "Test Group, LP"])
 def test_a_name_alone_with_a_title_is_kept(tmp_path, name):
     assert _printed(tmp_path, _line(F_LINES[0], name)).partner_name == name
+
+
+@pytest.mark.parametrize("label", [
+    "Beginning capital account 10,000", "Ending capital account 10,000", "Nonrecourse 5,000",
+    "Recourse 5,000", "Qualified nonrecourse financing 5,000", "Other deductions see statement",
+    "Distributions (see attached)", "Royalties STMT 1",
+])
+def test_a_blank_name_never_returns_the_next_label(label):
+    from extractor.orchestrator import _extract_fields
+    from tests.test_small_amounts import _row
+    fields, _ = _extract_fields(
+        _row(180, (36, "F Name, address, city, state, and ZIP code")) + _row(205, (36, label)), None)
+    assert fields["partner_name"].value == ""

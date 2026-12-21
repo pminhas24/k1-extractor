@@ -162,7 +162,7 @@ Used for the answers printed below their label: `partnership_name`, `partner_nam
 
 `identity.py` decides what may be read there:
 
-- **Item area:** `item_area_bottom()` ends the area at the next lettered item or numbered box, so a blank item never returns another item's label.
+- **Item area:** `item_area_bottom()` ends the area at the next lettered item, or box, capital or liability label, so a blank item never returns another item's label.
 - **SSN/TIN:** `find_tin()` accepts only an SSN or EIN, with dashes, spaces or neither, including masked ones such as `***-**-1234`. Any other text gives a blank value and a warning.
 - **Names:** if the first line looks like an address (`looks_like_address()`), the name is left blank with a warning quoting it.
 

@@ -53,9 +53,16 @@ def _doctop(obj: dict) -> float:
     return obj.get("doctop", obj["top"])
 
 
+# What an answer beside a label may start with, as in "Distributions see statement".
+_REFERENCE_WORDS = frozenset({
+    "see", "stmt", "statement", "sch", "schedule", "attached", "note", "form", "various", "none"})
+_MARKER_RE = re.compile(r"^(?:\d|[A-N]\d?\.?$)")
+
+
 def _stands_alone(bbox: dict, printed_words: list) -> bool:
     """True when a label is a label, not words inside a name such as "Test Credits
-    Fund": nothing but its box number before it, and no more text after it."""
+    Fund": nothing but its box number or item letter before it, and no text but
+    a reference after it."""
     ids = {id(w) for w in bbox["words"]}
     last = bbox["words"][-1]
     for w in printed_words:
@@ -63,20 +70,23 @@ def _stands_alone(bbox: dict, printed_words: list) -> bool:
             continue
         before = 0 <= bbox["x0"] - w["x1"] <= 30 and abs(_doctop(w) - _doctop(bbox)) < 4
         after = 0 <= w["x0"] - last["x1"] <= 30 and abs(_doctop(w) - _doctop(last)) < 4
-        if (before and not w["text"][0].isdigit()) or (
-                after and any(c.isalpha() for c in w["text"])):
+        if before and not _MARKER_RE.match(w["text"]):
+            return False
+        if after and any(c.isalpha() for c in w["text"]) and not (
+                w["text"].startswith("(")
+                or w["text"].lower().strip(".,:") in _REFERENCE_WORDS):
             return False
     return True
 
 
-def item_area_bottom(printed_words: list, label_bbox: dict, box_labels: list,
+def item_area_bottom(printed_words: list, label_bbox: dict, value_labels: list,
                      right_limit: float) -> float:
     """doctop where the item under label_bbox ends: the next lettered item, or a
-    numbered box's label in the same column, whichever comes first."""
+    box, capital or liability label in the same column, whichever comes first."""
     top = _doctop(label_bbox) + 3
     label_bottom = top - 3 + label_bbox["bottom"] - label_bbox["top"]
     ends = [label_bottom + _ITEM_AREA_MAX]
-    ends += [_doctop(bb) for bb in box_labels
+    ends += [_doctop(bb) for bb in value_labels
              if _doctop(bb) > top and bb["x0"] < right_limit
              and _stands_alone(bb, printed_words)]
     for w in printed_words:
