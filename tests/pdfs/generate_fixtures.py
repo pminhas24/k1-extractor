@@ -231,6 +231,124 @@ MULTI_CODE_PARTNER = {
 }
 
 
+# ---------------------------------------------------------------------------
+# 2025 IRS layout: Item G is answered with two checkboxes, not free text.
+# Kept fully separate from build_pdf/k1_page above so every pre-existing fixture
+# regenerates byte-for-byte (GOAL.md hard constraint 5).
+# ---------------------------------------------------------------------------
+
+ITEM_G_TOP = 235
+ITEM_G_BOX_SIZE = 8
+ITEM_G_GENERAL_BOX_X = 57.6
+ITEM_G_LIMITED_BOX_X = 180.0
+
+
+def _item_g_box_pdf_y():
+    # Box sits on the Item G text row (rows are top-based; PDF y is bottom-based).
+    return PAGE_H - ITEM_G_TOP - FONT_SIZE - 1
+
+
+def k1_page_2025_item_g(partner):
+    """Synthetic 2025-layout K-1 page: Item G checkbox row instead of Item H text."""
+    return [
+        (36, 30, "Schedule K-1 (Form 1065) 2025"),
+        (300, 30, "Final K-1"),
+        (36, 60, "B Partnership's name, address, city, state, and ZIP code"),
+        (46, 80, partner["partnership_name"]),
+        (46, 95, "00 Example St, Faketown, ZZ 00000"),
+        (36, 115, f"A Partnership's employer identification number {partner['partnership_ein']}"),
+        (36, 140, "E Partner's SSN or TIN"),
+        (46, 160, partner["partner_ssn"]),
+        (36, 180, "F Name, address, city, state, and ZIP code"),
+        (46, 200, partner["partner_name"]),
+        (46, 215, "00 Sample Ave, Faketown, ZZ 00000"),
+        (36, ITEM_G_TOP, "G"),
+        (72, ITEM_G_TOP, "General partner or LLC"),
+        (194, ITEM_G_TOP, "Limited partner or other LLC"),
+        (72, ITEM_G_TOP + 12, "member-manager"),
+        (194, ITEM_G_TOP + 12, "member"),
+        (36, 275, f"I1 What type of entity is this partner {partner.get('entity_type', 'Domestic LLC')}"),
+        (36, 300, f"Ordinary business income (loss) {partner['box_1']}"),
+        (36, 750, "TEST DATA - NOT FOR FILING"),
+    ]
+
+
+def build_pdf_2025_item_g(lines, x_mark_box_x=None, widget_states=None):
+    """One-page PDF with the Item G boxes drawn as stroked squares.
+
+    x_mark_box_x:  draw an "X" glyph inside the box at this x (tax-software style).
+    widget_states: optional (general_state, limited_state) such as ("Off", "On"),
+                   adding checkbox form-field widgets over the boxes (fillable style).
+    """
+    y = _item_g_box_pdf_y()
+    ops = [_page_stream(lines).decode("latin-1")]
+    for bx in (ITEM_G_GENERAL_BOX_X, ITEM_G_LIMITED_BOX_X):
+        ops.append(f"0 G 0.5 w {bx} {y} {ITEM_G_BOX_SIZE} {ITEM_G_BOX_SIZE} re S")
+    if x_mark_box_x is not None:
+        ops.append(f"BT /F1 8 Tf {x_mark_box_x + 1.5} {y + 1.5} Td (X) Tj ET")
+    stream = ("\n".join(ops)).encode("latin-1")
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",                              # 1
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",                      # 2
+    ]
+    annots = ""
+    widget_objs = []
+    if widget_states:
+        nums = []
+        for i, (bx, state) in enumerate(zip(
+                (ITEM_G_GENERAL_BOX_X, ITEM_G_LIMITED_BOX_X), widget_states)):
+            num = 6 + i
+            nums.append(f"{num} 0 R")
+            widget_objs.append(
+                (f"<< /Type /Annot /Subtype /Widget /FT /Btn /T (c1_4[{i}]) "
+                 f"/Rect [{bx} {y} {bx + ITEM_G_BOX_SIZE} {y + ITEM_G_BOX_SIZE}] "
+                 f"/AS /{state} /F 4 /P 3 0 R >>").encode()
+            )
+        annots = f" /Annots [{' '.join(nums)}]"
+    objects.append(
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] "
+         f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R{annots} >>").encode()
+    )                                                                      # 3
+    objects.append(
+        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
+    )                                                                      # 4
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")  # 5
+    objects.extend(widget_objs)                                            # 6, 7
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for num, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_pos = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n").encode()
+    return bytes(out)
+
+
+ITEM_G_PARTNERS = {
+    "item_g_2025_general_x.pdf": {
+        "partnership_name": "Test Partnership Golf LLC",
+        "partnership_ein": "00-3333301",
+        "partner_ssn": "000-55-0001",
+        "partner_name": "Test Partner Golf",
+        "box_1": "8,100",
+    },
+    "item_g_2025_limited_widget.pdf": {
+        "partnership_name": "Test Partnership Hotel LLC",
+        "partnership_ein": "00-3333302",
+        "partner_ssn": "000-55-0002",
+        "partner_name": "Test Partner Hotel",
+        "box_1": "8,200",
+    },
+}
+
+
 def generate_all(out_dir=None):
     out_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     fixtures = {
@@ -239,6 +357,14 @@ def generate_all(out_dir=None):
     }
     for name, (partner, vendor_line) in SINGLE_PARTNERS.items():
         fixtures[name] = build_pdf([k1_page(partner, vendor_line=vendor_line)])
+    fixtures["item_g_2025_general_x.pdf"] = build_pdf_2025_item_g(
+        k1_page_2025_item_g(ITEM_G_PARTNERS["item_g_2025_general_x.pdf"]),
+        x_mark_box_x=ITEM_G_GENERAL_BOX_X,
+    )
+    fixtures["item_g_2025_limited_widget.pdf"] = build_pdf_2025_item_g(
+        k1_page_2025_item_g(ITEM_G_PARTNERS["item_g_2025_limited_widget.pdf"]),
+        widget_states=("Off", "On"),
+    )
     for name, data in fixtures.items():
         with open(os.path.join(out_dir, name), "wb") as f:
             f.write(data)

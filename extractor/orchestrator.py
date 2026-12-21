@@ -5,8 +5,10 @@ from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import group_pages
+from extractor.checkboxes import collect_checkboxes
 from extractor.field_extractor import (
-    find_label_position,
+    find_field_label,
+    read_item_g,
     find_value_right,
     find_value_below,
     extract_multi_code_pairs,
@@ -31,9 +33,38 @@ _NON_AMOUNT_FIELDS = frozenset({
 # to a correctly-extracted value in the UI.
 _REQUIRED_FIELDS = _NON_AMOUNT_FIELDS
 
+# Item G (2025 form) outcomes that need a person to look at the PDF. The field
+# is flagged "low" (amber in the UI) with an empty value, never guessed.
+_ITEM_G_WARNINGS = {
+    "none": ("partner_type: Item G (general or limited partner): neither checkbox "
+             "is marked on the PDF. Check the PDF and enter the partner type by hand."),
+    "both": ("partner_type: Item G (general or limited partner): both checkboxes "
+             "appear marked. Check the PDF and enter the partner type by hand."),
+    "unreadable": ("partner_type: Item G (general or limited partner): the checkboxes "
+                   "could not be read reliably. Check the PDF and enter the partner "
+                   "type by hand."),
+}
 
-def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
-    """Run Pass 3 + Pass 4 over all words. Returns (fields_dict, warnings_list)."""
+
+def _confidence(field_key: str, label_bbox: dict, bounds: dict | None, warnings: list) -> str:
+    # Coordinate validation: only when a calibration file exists.
+    # Without calibration, skip validation and treat all values as high confidence.
+    if bounds is None:
+        return "high"
+    confidence = validate_coordinate(
+        field_key, x=label_bbox["x0"], y=label_bbox["top"], page=1, bounds=bounds,
+    )
+    if confidence == "low":
+        warnings.append(f"low_confidence: {field_key}")
+    return confidence
+
+
+def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | None = None) -> tuple:
+    """Run Pass 3 + Pass 4 over all words. Returns (fields_dict, warnings_list).
+
+    checkboxes: optional checkbox evidence (extractor.checkboxes) for the same
+    page group, used for checkbox-answered items such as 2025 Item G.
+    """
     fields = {}
     warnings = []
     label_y_map: dict = {}   # field_key -> label mid-y; used for dedup after the main loop
@@ -41,9 +72,14 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
     # Locate every field's label position first. Multi-code sections need to know
     # where the NEXT field's label sits (in any order) so codes never bleed past it.
     label_bboxes = {
-        field_key: find_label_position(all_words, field_def["label"])
+        field_key: find_field_label(all_words, field_def)
         for field_key, field_def in FIELD_MAP.items()
     }
+    # 2025 Item G: checkboxes instead of text. None means no Item G row on this
+    # page group, so partner_type falls back to the legacy Item H text label.
+    item_g = read_item_g(all_words, checkboxes)
+    if item_g is not None:
+        label_bboxes["partner_type"] = item_g["label_bbox"]
     # All words that make up ANY field's label, keyed by owning field, so a
     # text-value search for one field can exclude every OTHER field's label
     # words -- stops a neighbouring box's label bleeding into a free-text
@@ -69,6 +105,17 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
             continue
 
         label_y_map[field_key] = (label_bbox["top"] + label_bbox["bottom"]) / 2
+
+        if field_key == "partner_type" and item_g is not None:
+            if item_g["status"] == "checked":
+                fields[field_key] = FieldValue(
+                    value=item_g["value"],
+                    confidence=_confidence(field_key, label_bbox, bounds, warnings),
+                )
+            else:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(_ITEM_G_WARNINGS[item_g["status"]])
+            continue
 
         if is_multi:
             # Bound the section to [this label, next label found anywhere on the
@@ -110,20 +157,7 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
-        # Coordinate validation: only when a calibration file exists.
-        # Without calibration, skip validation and treat all values as high confidence.
-        if bounds is not None:
-            confidence = validate_coordinate(
-                field_key,
-                x=label_bbox["x0"],
-                y=label_bbox["top"],
-                page=1,
-                bounds=bounds,
-            )
-            if confidence == "low":
-                warnings.append(f"low_confidence: {field_key}")
-        else:
-            confidence = "high"
+        confidence = _confidence(field_key, label_bbox, bounds, warnings)
 
         fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
 
@@ -164,15 +198,20 @@ def _extract_fields(all_words: list, bounds: dict | None) -> tuple:
     return fields, warnings
 
 
-def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds) -> ExtractionResult:
+def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
+                   page_checkboxes=None) -> ExtractionResult:
     """Run Pass 3 + 4 over one page group's words only (no cross-partner bleed)."""
     page_indices = [group.main_page_index] + group.continuation_page_indices
 
     all_w = []
+    checkboxes = {"boxes": [], "marks": []}
     for idx in page_indices:
         all_w.extend(raw_pages[idx][1])
+        if page_checkboxes is not None:
+            checkboxes["boxes"].extend(page_checkboxes[idx]["boxes"])
+            checkboxes["marks"].extend(page_checkboxes[idx]["marks"])
 
-    fields, warnings = _extract_fields(all_w, bounds)
+    fields, warnings = _extract_fields(all_w, bounds, checkboxes)
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -214,6 +253,7 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
     try:
         with pdfplumber.open(pdf_path) as pdf:
             raw_pages = [(i, pdf.pages[i].extract_words()) for i in range(len(pdf.pages))]
+            page_checkboxes = [collect_checkboxes(page) for page in pdf.pages]
 
             # Pass 1: fingerprint (document-level: vendor banner and year are per-file)
             first_page_words = raw_pages[0][1] if raw_pages else []
@@ -232,7 +272,8 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
             for group in groups:
                 try:
                     results.append(
-                        _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds)
+                        _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
+                                       page_checkboxes)
                     )
                 except Exception as exc:  # one bad partner must not drop the others
                     results.append(_error_result(pdf_path, str(exc),

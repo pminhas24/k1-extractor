@@ -43,14 +43,18 @@ def test_sections_order_covers_all_sections():
 
 
 def test_entity_type_field_maps_to_item_i1_not_item_h():
-    """Item H ('General partner or LLC member-manager / Limited partner') and
-    Item I1 ('What type of entity is this partner?') are different questions on
-    the K-1. partner_type must stay on H; a separate entity_type field must
-    read I1 -- neither field's label may match the other's text."""
+    """The general/limited partner question (Item G on the 2025 form, Item H on
+    the older layout our synthetic fixtures use) and Item I1 ('What type of
+    entity is this partner?') are different questions on the K-1. partner_type
+    keeps the old Item H label as a legacy fallback; a separate entity_type
+    field must read I1 -- neither field's labels may match the other's text."""
     assert "entity_type" in FIELD_MAP
     assert FIELD_MAP["entity_type"]["label"] != FIELD_MAP["partner_type"]["label"]
     assert "I1" in FIELD_MAP["entity_type"]["label"]
-    assert FIELD_MAP["partner_type"]["label"].startswith("H ")
+    assert FIELD_MAP["partner_type"]["label"].startswith("G ")
+    legacy_h_label = next(
+        lbl for lbl in FIELD_MAP["partner_type"]["legacy_labels"] if lbl.startswith("H ")
+    )
 
     h_words = [
         make_word("H", 36, 300), make_word("General", 50, 300), make_word("partner", 110, 300),
@@ -65,7 +69,8 @@ def test_entity_type_field_maps_to_item_i1_not_item_h():
     # Item H's words must not satisfy Item I1's label match, and vice versa --
     # this is exactly the bug: before the fix, "partner_type" pointed at H's
     # text so it could never distinguish an I1-only page from an H-only page.
-    assert find_label_position(h_words, FIELD_MAP["partner_type"]["label"]) is not None
+    assert find_label_position(h_words, legacy_h_label) is not None
     assert find_label_position(h_words, FIELD_MAP["entity_type"]["label"]) is None
     assert find_label_position(i1_words, FIELD_MAP["entity_type"]["label"]) is not None
     assert find_label_position(i1_words, FIELD_MAP["partner_type"]["label"]) is None
+    assert find_label_position(i1_words, legacy_h_label) is None

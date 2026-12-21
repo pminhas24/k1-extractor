@@ -95,3 +95,14 @@ th { background: #f9fafb; font-weight: 600; }
 td.amber { background: #fef3c7; }
 td.not-found { color: #aaa; border-style: dashed; }
 td[contenteditable="true"]:focus { outline: 2px solid #2563eb; background: #eff6ff; }
+
+#warnings-panel {
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  border-radius: 6px;
+  color: #92400e;
+}
+#warnings-list { margin: 8px 0 0 20px; }
+#warnings-list li { margin-bottom: 4px; }
