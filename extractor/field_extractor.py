@@ -3,6 +3,7 @@ import re
 _V_TOLERANCE = 12.0   # points — max vertical offset for same-line check
 _H_TOLERANCE = 15.0   # points — horizontal alignment tolerance for "below" search
 _MAX_WORD_GAP = 30.0  # points — a wider gap on a line separates two columns of text
+_WORD_SPACE = 8.0     # points — words this close belong to the same run of text
 _MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")
 
 # IRS K-1 PDFs use Unicode curly apostrophes; normalise to ASCII before matching.
@@ -166,14 +167,15 @@ def find_form_value_under(words: list, label_bbox: dict) -> str:
 
 
 def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf"),
-                     bottom_limit: float = float("inf")) -> list:
+                     bottom_limit: float = float("inf"), form_ids=frozenset()) -> list:
     """The printed or typed lines below a label, top to bottom, as (text, cut_off).
 
     A line starts near the label's left edge and runs to its end, however wide
     the label is, but stops at right_limit (where Part III starts) and at any gap
     too wide to be a space between words. cut_off is True when the text itself
     runs on past right_limit. Text whose middle is below bottom_limit (doctop of
-    the next item) belongs to that item and is left out."""
+    the next item) belongs to that item and is left out. form_ids: id(word) of
+    the form's own labels and box numbers, which never continue a line."""
     label_bottom = _mid(label_bbox) + (label_bbox["bottom"] - label_bbox["top"]) / 2
     below = sorted(
         (w for w in words if w.get("doctop", w["top"]) > label_bottom
@@ -193,10 +195,15 @@ def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("
         row.sort(key=lambda w: w["x0"])
         kept, cut_off = [], False
         for w in row:
-            if kept and w["x0"] - kept[-1]["x1"] > _MAX_WORD_GAP:
+            # One typed form-field line stays whole, however wide its spaces are.
+            same_field = kept and "form_line" in w and w["form_line"] == kept[-1].get("form_line")
+            if kept and not same_field and w["x0"] - kept[-1]["x1"] > _MAX_WORD_GAP:
                 break
             if not in_column(w, 0, right_limit):
-                cut_off = bool(kept) and w["x0"] < right_limit
+                if id(w) in form_ids:
+                    continue
+                cut_off = bool(kept) and (
+                    w["x0"] < right_limit or w["x0"] - kept[-1]["x1"] <= _WORD_SPACE)
                 break
             kept.append(w)
         if kept:

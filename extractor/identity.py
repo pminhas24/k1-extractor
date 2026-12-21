@@ -24,11 +24,20 @@ _TIN_RE = re.compile(
     rf"|{_MASK}{{2}}[-– ]{_MASK}{{3}}\d{{4}}"
     rf"|{_MASK}{{5}}\d{{4}})(?![\w*•●#-])")
 
-_CITY_LINE_RE = re.compile(r"\b[A-Z]{2}\.?,?\s+\d{5}(?:-\d{4})?$")
-_ADDRESS_START_RE = re.compile(
-    r"^(?:p\.?\s*o\.?\s+box\b|c/o\b|attn\b|care of\b"
-    r"|(?:suite|ste|apt|unit|floor|room|rm)\.?\s*#?\d)", re.IGNORECASE)
-_POSTAL_LINE_RE = re.compile(r"^(?:\d|p\.?\s*o\.?\s+box\b)", re.IGNORECASE)
+_ZIP = r"\d{5}(?:-\d{4})?"
+# "Faketown, ZZ 00000", "Faketown, Texas 00000", or a street, city and ZIP on one line.
+_CITY_LINE_RE = re.compile(rf"(?:\b[A-Z]{{2}}\.?,?|,\s*[A-Za-z][A-Za-z. ]+)\s+{_ZIP}$")
+_BARE_CITY_RE = re.compile(rf"^[^\d]+\s{_ZIP}$")
+_CITY_STATE_RE = re.compile(r"^[A-Za-z .'-]+,\s*([A-Z]{2})\.?$")
+# Two capitals after a comma that are a person's or firm's title, not a state.
+_TITLES = frozenset({"MD", "PA", "PC", "JD", "LP", "SA", "SE", "AG", "NV", "RN", "JR", "SR", "II", "IV"})
+_CARE_OF_RE = re.compile(r"^(?:c/o|attn|care of)\b", re.IGNORECASE)
+_UNIT = r"(?:suite|ste|apt|unit|floor|fl|room|rm)\.?\s*#?\w*\d\w*"
+_MAIL_LINE_RE = re.compile(
+    rf"^(?:p\.?\s*o\.?\s+box\s*#?\w*\d|(?:rr|hc|rural route)\s*#?\d+\s+box\b"
+    rf"|(?:mc|ms|pmb|mail code|mail stop)\s*#?\d\w*$|{_UNIT}(?:,|$))"
+    rf"|,\s*(?:{_UNIT}|\d+(?:st|nd|rd|th) floor)$", re.IGNORECASE)
+_POSTAL_LINE_RE = re.compile(r"^(?:\d|p\.?\s*o\.?\s+box\s*#?\d)", re.IGNORECASE)
 _LEGAL_WORDS = frozenset({
     "llc", "llp", "lp", "lllp", "pllc", "inc", "corp", "ltd", "trust", "estate"})
 _BUSINESS_ENDINGS = _LEGAL_WORDS | {
@@ -44,15 +53,32 @@ def _doctop(obj: dict) -> float:
     return obj.get("doctop", obj["top"])
 
 
-def item_area_bottom(printed_words: list, label_bbox: dict, other_labels: list,
+def _stands_alone(bbox: dict, printed_words: list) -> bool:
+    """True when a label is a label, not words inside a name such as "Test Credits
+    Fund": nothing but its box number before it, and no more text after it."""
+    ids = {id(w) for w in bbox["words"]}
+    last = bbox["words"][-1]
+    for w in printed_words:
+        if id(w) in ids:
+            continue
+        before = 0 <= bbox["x0"] - w["x1"] <= 30 and abs(_doctop(w) - _doctop(bbox)) < 4
+        after = 0 <= w["x0"] - last["x1"] <= 30 and abs(_doctop(w) - _doctop(last)) < 4
+        if (before and not w["text"][0].isdigit()) or (
+                after and any(c.isalpha() for c in w["text"])):
+            return False
+    return True
+
+
+def item_area_bottom(printed_words: list, label_bbox: dict, box_labels: list,
                      right_limit: float) -> float:
-    """doctop where the item under label_bbox ends: the next lettered item, or
-    any other known label in the same column, whichever comes first."""
+    """doctop where the item under label_bbox ends: the next lettered item, or a
+    numbered box's label in the same column, whichever comes first."""
     top = _doctop(label_bbox) + 3
     label_bottom = top - 3 + label_bbox["bottom"] - label_bbox["top"]
     ends = [label_bottom + _ITEM_AREA_MAX]
-    ends += [_doctop(bb) for bb in other_labels
-             if _doctop(bb) > top and bb["x0"] < right_limit]
+    ends += [_doctop(bb) for bb in box_labels
+             if _doctop(bb) > top and bb["x0"] < right_limit
+             and _stands_alone(bb, printed_words)]
     for w in printed_words:
         starts = _ITEM_STARTS.get(w["text"].rstrip("."))
         if not starts or _doctop(w) <= top or w["x0"] >= right_limit:
@@ -74,13 +100,25 @@ def find_tin(text: str) -> str:
 def looks_like_address(line: str, next_line: str = "") -> bool:
     """True when the first line of a name-and-address item is not a name.
 
-    A line starting with a number is a name only if it ends like a business
-    ("1200 Test Holdings") or a street line still follows it."""
-    if _CITY_LINE_RE.search(line) or _ADDRESS_START_RE.match(line):
+    Street words and leading numbers also occur in names ("Diane Lane", "1200
+    Test Holdings"), so for those the next line decides: a name is followed by
+    its street, a street by its city."""
+    if _CARE_OF_RE.match(line) or _CITY_LINE_RE.search(line):
         return True
     words = [w.replace(".", "").strip(",;").lower() for w in line.split()]
-    if _LEGAL_WORDS & set(words) or words[-1] in _BUSINESS_ENDINGS:
-        return False
+    legal = bool(_LEGAL_WORDS & set(words))
+    if not next_line:
+        city = _CITY_STATE_RE.match(line)
+        if city and city.group(1) not in _TITLES and not legal:
+            return True
+    if _MAIL_LINE_RE.search(line):
+        return True
+    ends_like_street = words[-1] in _STREET_ENDINGS
+    before_city = bool(_BARE_CITY_RE.match(next_line))
     if _POSTAL_LINE_RE.match(line):
-        return not _POSTAL_LINE_RE.match(next_line)
-    return words[-1] in _STREET_ENDINGS and bool(_CITY_LINE_RE.search(next_line))
+        if _POSTAL_LINE_RE.match(next_line):
+            return False
+        if ends_like_street or not legal and before_city:
+            return True
+        return not (legal or words[-1] in _BUSINESS_ENDINGS)
+    return ends_like_street and before_city

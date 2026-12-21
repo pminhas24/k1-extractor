@@ -175,3 +175,86 @@ def test_names_that_resemble_addresses_are_kept(tmp_path, name):
              for i, text in enumerate((name, "00 Example St", "Faketown, ZZ 00000"))]
     result = _printed(tmp_path, *lines)
     assert (result.partnership_name, result.partner_name) == (name, name)
+
+
+# ---------------------------------------------------------------- found in verification
+
+def _older_layout(partnership_name, footer=()):
+    """Word dicts for the single-column layout, with the given partnership name."""
+    from tests.conftest import make_word
+    words = []
+    rows = [(60, 36, "B Partnership's name, address, city, state, and ZIP code"),
+            (80, 46, partnership_name), (95, 46, "00 Example St, Faketown, ZZ 00000"),
+            (115, 36, "A Partnership's employer identification number 00-1111111"),
+            (140, 36, "E Partner's SSN or TIN"), (160, 46, "000-11-2345"),
+            (180, 36, "F Name, address, city, state, and ZIP code"), (200, 46, "Diane Lane"),
+            (215, 46, "00 Sample Ave, Faketown, ZZ 00000"),
+            (235, 36, "H General partner or LLC General partner"),
+            (255, 36, "I1 What type of entity is this partner Individual"), *footer]
+    for top, x, text in rows:
+        for token in text.split():
+            words.append(make_word(token, x, top))
+            x = words[-1]["x1"] + 4
+    return words
+
+
+@pytest.mark.parametrize("extra", range(1, 10))
+def test_every_cut_off_name_is_flagged(tmp_path, extra):
+    """Wherever the words happen to break at the edge of Part III."""
+    name = "Test Partnership Of Greater Faketown And Its Surrounding Fictional Counties " + "x" * extra
+    result = _printed(tmp_path, _line(B_LINES[0], name + " Limited"))
+    assert name.startswith(result.partnership_name) and result.partnership_name
+    assert len(_warnings(result, "partnership_name")) == 1
+
+
+def test_wide_spaces_in_a_typed_name_do_not_end_it(tmp_path):
+    result = extract_k1(_fillable(tmp_path, {"partner_name": "Test Partner          One"}))
+    assert result.partner_name == "Test Partner One"
+
+
+@pytest.mark.parametrize("name", ["Diane Lane", "Test Court", "Test Person Way", "Test Person Dr"])
+def test_surnames_that_are_street_words_are_kept(tmp_path, name):
+    result = _printed(tmp_path, _line(F_LINES[0], name),
+                      _line(F_LINES[1], "00 Sample Ave, Faketown, ZZ 00000"))
+    assert result.partner_name == name
+
+
+@pytest.mark.parametrize("name", [
+    "Test Credits Fund LLC", "Credits Fund LLC", "Alpha Distributions LLC", "Test Royalties Partners",
+    "Test Interest Income Fund", "Test Recourse Capital LLC", "Test Other Deductions Trust",
+])
+def test_names_containing_a_box_label_are_kept(name):
+    from extractor.orchestrator import _extract_fields
+    fields, _ = _extract_fields(_older_layout(name), None)
+    assert (fields["partnership_name"].value, fields["partner_name"].value) == (name, "Diane Lane")
+
+
+def test_a_blank_name_does_not_return_a_box_label():
+    from extractor.orchestrator import _extract_fields
+    from tests.test_small_amounts import _row
+    fields, _ = _extract_fields(
+        _row(180, (36, "F Name, address, city, state, and ZIP code"))
+        + _row(200, (36, "Ordinary business income (loss) 45,230")), None)
+    assert fields["partner_name"].value == ""
+
+
+@pytest.mark.parametrize("name", ["PO Box Holdings LLC", "Suite 16 Records"])
+def test_names_that_start_like_a_mailing_address_are_kept(tmp_path, name):
+    result = _printed(tmp_path, _line(F_LINES[0], name), _line(F_LINES[1], "00 Example St"))
+    assert result.partner_name == name
+
+
+@pytest.mark.parametrize("address", [
+    ("12 Estate Dr", "Faketown, ZZ 00000"), ("100 Trust Way", "Faketown, ZZ 00000"),
+    ("100 Capital", "Faketown, ZZ 00000"), ("Faketown, Texas 00000",), ("Faketown, ZZ",),
+    ("MC 1234", "Faketown, ZZ 00000"), ("RR 2 Box 15", "Faketown, ZZ 00000"),
+    ("Test Tower, 5th Floor", "Faketown, ZZ 00000"),
+])
+def test_unusual_addresses_are_not_names(tmp_path, address):
+    result = _printed(tmp_path, *[_line(F_LINES[i], t) for i, t in enumerate(address)])
+    assert address[0] in _assert_blank_with_a_warning(result, "partner_name")
+
+
+@pytest.mark.parametrize("name", ["Test Person, MD", "Test Group, LP"])
+def test_a_name_alone_with_a_title_is_kept(tmp_path, name):
+    assert _printed(tmp_path, _line(F_LINES[0], name)).partner_name == name
