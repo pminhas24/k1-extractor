@@ -21,7 +21,7 @@ from extractor.field_extractor import (
     place_amounts,
     box_number_tokens,
     beginning_column_words,
-    is_amount_word,
+    unclaimed_form_amounts,
     MARK_TEXTS,
 )
 from extractor.coordinate_validator import load_bounds, validate_coordinate
@@ -262,13 +262,10 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
 
     # A dollar amount typed into a field that no box above claimed (Box 21, or a
-    # layout this app doesn't know) must not vanish without a word. Only clear
-    # amounts count, so Item J percentages and ZIP codes stay quiet.
-    unclaimed = [
-        w["text"] for w in all_words
-        if "form_field" in w and id(w) not in claimed_ids
-        and ("," in w["text"] or w["text"].startswith("(")) and is_amount_word(w["text"])
-    ]
+    # layout this app doesn't know) must not vanish without a word.
+    unclaimed = unclaimed_form_amounts(
+        all_words, claimed_ids, found_labels,
+        known_texts={fields[k].value for k in _NON_AMOUNT_FIELDS if fields[k].value})
     if unclaimed:
         warnings.append(
             f"form_fields: found {', '.join(unclaimed)} typed into the form outside the "

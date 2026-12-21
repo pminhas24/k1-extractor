@@ -544,6 +544,44 @@ def extract_multi_code_section(section_words: list) -> tuple:
     return pairs, orphans
 
 
+def unclaimed_form_amounts(all_words: list, claimed_ids: set, label_bboxes: dict,
+                           known_texts: set) -> list:
+    """Amounts typed into form fields that no box has read or flagged.
+
+    Dollar amounts live in Part III and, on the left half of the form, from the
+    liabilities down. Fields above those hold names, ID numbers, the tax year
+    and Item J percentages, so a bare number there is not an amount; one with a
+    thousands comma or parentheses is reported wherever it is.
+
+    known_texts: identity values already read, which are never amounts."""
+    part3_left = min((bb["x0"] for k, bb in label_bboxes.items()
+                      if k.startswith("box_")), default=float("inf"))
+    money_top = min((bb.get("doctop", bb["top"]) for k, bb in label_bboxes.items()
+                     if k.startswith(("liability_", "capital_"))), default=float("inf"))
+    percent_signs = [w for w in all_words if w["text"] == "%" and "form_field" not in w]
+    lines = {}
+    for w in all_words:
+        if "form_field" in w and id(w) not in claimed_ids:
+            lines.setdefault(w["form_line"], []).append(w)
+
+    found = []
+    for line in lines.values():
+        texts = [w["text"] for w in line]
+        found_here = [t for t in texts
+                      if ("," in t or t.startswith("(")) and is_amount_word(t)]
+        amount = form_line_amount(texts)
+        x0, top, x1, bottom = line[0]["form_rect"]
+        if amount and not found_here:
+            in_money_area = _center_x(line[0]) >= part3_left or top >= money_top
+            is_percent = any(0 <= p["x0"] - x1 <= 10 and top <= _mid(p) <= bottom
+                             for p in percent_signs)
+            is_id = " ".join(texts) in known_texts or re.fullmatch(r"\d{9}", amount)
+            if in_money_area and not is_percent and not is_id:
+                found_here = [amount]
+        found.extend(found_here)
+    return found
+
+
 def unread_form_lines(section_words: list) -> list:
     """Typed form-field lines in a multi-code section that are neither a full
     code and amount nor already reported as an amount with no code ("Z STMT")."""

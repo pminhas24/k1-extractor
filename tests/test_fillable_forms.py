@@ -77,6 +77,14 @@ def test_both_liability_fields_are_blank_with_a_warning(tmp_path):
     assert len(_warnings(result, "liability_nonrecourse")) == 1
 
 
+def test_only_a_beginning_liability_field_is_blank_with_a_warning(tmp_path):
+    result = extract_k1(_fillable(tmp_path, {
+        **IDENTITY, "liability_nonrecourse_beginning": "50,000"}))
+    assert _value(result, "liability_nonrecourse") == ""
+    (warning,) = _warnings(result, "liability_nonrecourse")
+    assert "50,000" in warning
+
+
 def test_values_that_are_also_printed_are_not_read_twice(tmp_path):
     printed = {"box_1": "31,950", "box_20": [("Z", "12,000")]}
     result = extract_k1(_fillable(tmp_path, {**IDENTITY, **printed}, printed=printed))
@@ -109,12 +117,20 @@ def test_codes_beside_box_11_stay_in_box_20(tmp_path):
     assert _warnings(result, "box_11") == _warnings(result, "box_20") == []
 
 
-def test_a_typed_amount_no_box_claims_is_flagged(tmp_path):
+@pytest.mark.parametrize("amount", ["2,100", "12500", "-2500", "$12000", "1234.56", "(7)", "20"])
+def test_a_typed_amount_no_box_claims_is_flagged(tmp_path, amount):
     """Box 21 has no field in this app: say so instead of dropping the amount."""
-    result = extract_k1(_fillable(tmp_path, {**IDENTITY, "box_1": "1,000", "box_21": "2,100"}))
+    result = extract_k1(_fillable(tmp_path, {**IDENTITY, "box_1": "1,000", "box_21": amount}))
     warnings = [w for w in result.warnings if w.startswith("form_fields:")]
     assert len(warnings) == 1
-    assert "2,100" in warnings[0] and "1,000" not in warnings[0]
+    assert amount in warnings[0] and "1,000" not in warnings[0]
+
+
+def test_typed_years_percentages_and_id_numbers_are_not_flagged_as_amounts(tmp_path):
+    result = extract_k1(_fillable(tmp_path, {
+        **IDENTITY, "partnership_ein": "002025001", "partner_ein": "000552025",
+        "year_end": "2025", "item_j_beginning": "33.33", "item_j_ending": "100"}))
+    assert [w for w in result.warnings if w.startswith("form_fields:")] == []
 
 
 def test_hidden_fields_are_ignored(tmp_path):

@@ -528,7 +528,7 @@ def _stream_text(data, num):
 FORM_2025_FIELDS = {
     "partnership_ein": "f1_6[0]", "partnership_name": "f1_7[0]",
     "partner_ein": "f1_9[0]", "partner_name": "f1_10[0]", "entity_type": "f1_13[0]",
-    "item_j_beginning": "f1_14[0]", "item_j_ending": "f1_15[0]",
+    "year_end": "f1_5[0]", "item_j_beginning": "f1_14[0]", "item_j_ending": "f1_15[0]",
     "liability_nonrecourse_beginning": "f1_20[0]", "liability_nonrecourse": "f1_21[0]",
     "liability_qualified_nonrecourse": "f1_23[0]", "liability_recourse": "f1_25[0]",
     "capital_beginning": "f1_26[0]", "capital_contributions": "f1_27[0]",
