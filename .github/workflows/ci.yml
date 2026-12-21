@@ -1,0 +1,62 @@
+name: CI
+
+# Runs the full test suite and builds the Windows app as a downloadable
+# artifact. PyInstaller is build-only: it is installed in the build job and is
+# never added to requirements.txt (GOAL.md constraint 2). The app itself makes
+# no network calls; CI only downloads the pinned packages from PyPI.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned requirements
+        run: python -m pip install -r requirements.txt
+      - name: Run tests
+        run: python -m pytest tests/ -v
+
+  build-exe:
+    name: Build Windows exe
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned requirements and PyInstaller (build only)
+        run: python -m pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Build K1Extractor.exe
+        run: python -m PyInstaller k1_extractor.spec --clean --noconfirm
+      - name: Smoke test the exe on a synthetic fixture
+        run: python .github/scripts/smoke_test_exe.py dist/K1Extractor.exe tests/pdfs/drake.pdf
+      - name: Upload K1Extractor.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: K1Extractor-windows
+          path: dist/K1Extractor.exe
+          if-no-files-found: error
+          retention-days: 30
