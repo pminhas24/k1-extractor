@@ -53,6 +53,7 @@ You only need this section if you are **not** using `K1Extractor.exe` (for examp
 
 ⚠️ **Important:** This tool works only with K-1 PDFs that were created by tax software (Drake, UltraTax, ProConnect, Lacerte, etc.). If your K-1s were **scanned on a scanner**, the tool cannot read them — it needs the original digital PDF, not a photo of the form.
 
+💡 **Fillable PDFs:** A K-1 that was typed into a fillable PDF form and saved works too. If the tool can't read the form's fields, it tells you in the "Check these by hand" list: open the PDF, print it to a new PDF ("Microsoft Print to PDF" or "Save as PDF"), and upload that copy.
 ---
 
 ## Section 3: One-Time Installation From Source (Windows)

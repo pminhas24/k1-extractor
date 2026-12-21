@@ -519,6 +519,89 @@ def _stream_text(data, num):
     return body.split(b"stream", 1)[1].rsplit(b"endstream", 1)[0].strip()
 
 
+# ---------------------------------------------------------------------------
+# The same 2025 form filled in but NOT flattened: the values live only in the
+# form fields (/V), as when a fillable PDF is typed into and saved.
+# ---------------------------------------------------------------------------
+
+# Form field name(s) behind each item, as (name) or [(code name, amount name), ...].
+FORM_2025_FIELDS = {
+    "partnership_ein": "f1_6[0]", "partnership_name": "f1_7[0]",
+    "partner_ein": "f1_9[0]", "partner_name": "f1_10[0]", "entity_type": "f1_13[0]",
+    "item_j_beginning": "f1_14[0]", "item_j_ending": "f1_15[0]",
+    "liability_nonrecourse_beginning": "f1_20[0]", "liability_nonrecourse": "f1_21[0]",
+    "liability_qualified_nonrecourse": "f1_23[0]", "liability_recourse": "f1_25[0]",
+    "capital_beginning": "f1_26[0]", "capital_contributions": "f1_27[0]",
+    "capital_net_income": "f1_28[0]", "capital_other": "f1_29[0]",
+    "capital_withdrawals": "f1_30[0]", "capital_ending": "f1_31[0]",
+    "box_1": "f1_34[0]", "box_2": "f1_35[0]", "box_3": "f1_36[0]", "box_4a": "f1_37[0]",
+    "box_4b": "f1_38[0]", "box_4c": "f1_39[0]", "box_5": "f1_40[0]", "box_6a": "f1_41[0]",
+    "box_6b": "f1_42[0]", "box_6c": "f1_43[0]", "box_7": "f1_44[0]", "box_8": "f1_45[0]",
+    "box_9a": "f1_46[0]", "box_9b": "f1_47[0]", "box_9c": "f1_48[0]", "box_10": "f1_49[0]",
+    "box_12": "f1_54[0]", "box_21": "f1_66[0]",
+    "box_11": [("f1_50[0]", "f1_51[0]"), ("f1_52[0]", "f1_53[0]")],
+    "box_13": [("Line13[0]", "f1_55[0]"), ("f1_56[0]", "f1_57[0]")],
+    "box_14": [("Line14[0]", "f1_60[0]"), ("f1_61[0]", "f1_62[0]")],
+    "box_15": [("Line15[0]", "f1_63[0]"), ("f1_64[0]", "f1_65[0]")],
+    "box_17": [("Line17[0]", "f1_79[0]"), ("f1_80[0]", "f1_81[0]")],
+    "box_18": [("Line18[0]", "f1_84[0]"), ("f1_85[0]", "f1_86[0]")],
+    "box_19": [("Line19[0]", "f1_89[0]"), ("f1_90[0]", "f1_91[0]")],
+    "box_20": [("Line20[0]", "f1_92[0]"), ("f1_93[0]", "f1_94[0]"),
+               ("f1_95[0]", "f1_96[0]"), ("f1_97[0]", "f1_98[0]")],
+}
+
+
+def _pdf_text(text):
+    return b"<FEFF" + text.encode("utf-16-be").hex().upper().encode() + b">"
+
+
+def build_fillable_2025_form(form_bytes, values, printed=None, widget_extra=b""):
+    """The IRS form with `values` (FORM_2025_FIELDS keys) typed into its fields.
+
+    printed: optional form_2025_ops values that are also printed on the page.
+    widget_extra: raw PDF entries added to every filled field."""
+    by_name = {}
+    for key, value in values.items():
+        names = FORM_2025_FIELDS[key]
+        if isinstance(names, str):
+            by_name[names] = value
+        else:
+            for (code_name, amount_name), (code, amount) in zip(names, value):
+                by_name[code_name], by_name[amount_name] = code, amount
+
+    base = build_flattened_2025_form(form_bytes, printed or {})
+    trailer = base[base.rindex(b"trailer"):]
+    root = int(re.search(rb"/Root (\d+) 0 R", trailer).group(1))
+    prev = int(re.search(rb"startxref\s+(\d+)", trailer).group(1))
+    catalog = _obj_body(form_bytes, root)
+    pages_num = int(re.search(rb"/Pages (\d+) 0 R", catalog).group(1))
+    page_num = int(re.search(rb"/Kids\s*\[(\d+) 0 R\]", _obj_body(form_bytes, pages_num)).group(1))
+    annots = re.search(rb"/Annots \d+ 0 R", _obj_body(form_bytes, page_num)).group(0)
+    start = base.rindex(b"\n%d 0 obj\n" % page_num)      # the updated page object
+    page = base[start:base.index(b"endobj", start)].split(b"obj\n", 1)[1].strip()
+
+    new_objects = {root: catalog, page_num: page[:-2] + annots + b">>"}
+    for m in re.finditer(rb"(\d+) 0 obj\s*(<</Type/Annot/Subtype/Widget.*?>>)\s*endobj",
+                         form_bytes, re.S):
+        name = bytes.fromhex(re.search(rb"/T<FEFF([0-9A-F]+)>", m.group(2)).group(1).decode())
+        value = by_name.pop(name.decode("utf-16-be"), "")
+        if value:
+            new_objects[int(m.group(1))] = (
+                m.group(2)[:-2] + b"/V" + _pdf_text(value) + widget_extra + b">>")
+    assert not by_name, f"no such form fields: {sorted(by_name)}"
+
+    out = bytearray(base)
+    offsets = {}
+    for num in sorted(new_objects):
+        offsets[num] = len(out)
+        out += b"%d 0 obj\n" % num + new_objects[num] + b"\nendobj\n"
+    xref_pos = len(out)
+    out += b"xref\n" + b"".join(b"%d 1\n%010d 00000 n \n" % (n, offsets[n]) for n in sorted(offsets))
+    out += re.sub(rb"/Prev \d+", b"/Prev %d" % prev, trailer[:trailer.index(b"startxref")])
+    out += b"startxref\n%d\n%%%%EOF\n" % xref_pos
+    return bytes(out)
+
+
 # Synthetic demo K-1 on the 2025 IRS form. Every value sits in its own box.
 # Box 1 and Box 14 code A share 31,950 on purpose (both must be kept), and the
 # capital account adds up: 20,000 + 5,000 + 31,950 + 0 - 7,500 = 49,450.

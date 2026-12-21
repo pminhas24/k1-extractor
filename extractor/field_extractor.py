@@ -144,6 +144,26 @@ def find_value_right(
     return " ".join(w["text"] for w in same_line)
 
 
+def find_form_value_under(words: list, label_bbox: dict) -> str:
+    """First line of the form field whose box starts right under the label.
+
+    On the 2025 form the item A answer sits on the line below its label, not to
+    the right of it. Only typed form-field words count (extractor.form_fields),
+    because their field box shows where the answer belongs."""
+    top = label_bbox.get("doctop", label_bbox["top"])
+    bottom = top + label_bbox["bottom"] - label_bbox["top"]
+    under = [
+        w for w in words
+        if "form_rect" in w
+        and w["form_rect"][0] < label_bbox["x1"] and w["form_rect"][2] > label_bbox["x0"]
+        and top <= w["form_rect"][1] <= bottom + _V_TOLERANCE
+    ]
+    if not under:
+        return ""
+    first = min(under, key=lambda w: (w["form_rect"][1], w["top"], w["x0"]))
+    return " ".join(w["text"] for w in under if w["form_line"] == first["form_line"])
+
+
 def find_value_below(words: list, label_bbox: dict) -> str:
     """Return all words on the first line directly below label_bbox (horizontally aligned)."""
     candidates = [
@@ -154,9 +174,12 @@ def find_value_below(words: list, label_bbox: dict) -> str:
     ]
     if not candidates:
         return ""
-    nearest_top = min(candidates, key=lambda w: w["top"])["top"]
+    nearest = min(candidates, key=lambda w: w["top"])
+    if "form_line" in nearest:
+        # A typed form-field line belongs together, however far right it runs.
+        candidates = [w for w in words if w.get("form_line") == nearest["form_line"]]
     same_line = sorted(
-        [w for w in candidates if abs(w["top"] - nearest_top) < 3],
+        [w for w in candidates if abs(w["top"] - nearest["top"]) < 3],
         key=lambda w: w["x0"],
     )
     return " ".join(w["text"] for w in same_line)
@@ -381,6 +404,18 @@ def is_amount_word(text: str) -> bool:
     return text.startswith("(") == text.endswith(")")
 
 
+def form_line_amount(texts: list) -> str:
+    """The amount typed on one form-field line, or "" when it isn't exactly one.
+
+    A form field holds only its value, so a bare "20" is $20 here, never a box
+    number. Loose symbols are rejoined ("$ 1,234"); two numbers never are."""
+    text = "".join(texts)
+    if sum(any(c.isdigit() for c in t) for t in texts) != 1:
+        return ""
+    ok = AMOUNT_RE.match(text) and text.startswith("(") == text.endswith(")")
+    return text if ok else ""
+
+
 def _mid(obj: dict) -> float:
     return obj.get("doctop", obj["top"]) + (obj["bottom"] - obj["top"]) / 2
 
@@ -393,6 +428,16 @@ def box_number_tokens(words: list) -> list:
         and any(0 < v["x0"] - w["x1"] <= 20 and abs(v["top"] - w["top"]) < 3
                 for v in words if v is not w)
     ]
+
+
+def in_column(word: dict, left: float, right: float) -> bool:
+    """True when the word sits between a column's left edge and the next column.
+
+    A word typed into a form field goes by the middle of its field box: the
+    right column's narrow code boxes start just left of its box numbers."""
+    if "form_rect" in word:
+        return word["x0"] >= left and (word["form_rect"][0] + word["form_rect"][2]) / 2 < right
+    return word["x0"] >= left and word["x1"] <= right + 1
 
 
 def column_right_limits(words: list, label_bboxes: dict) -> dict:
@@ -426,17 +471,21 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
 
     Owner: the label on the same line to the word's left (closest one), else the
     nearest label above it within _BELOW_MAX, counting only labels whose column
-    holds the word. Words that fit no label are left unplaced."""
+    holds the word. Words that fit no label are left unplaced. Words typed into
+    a form field are placed whatever they say, so the caller can flag text that
+    isn't an amount."""
     labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     limits = limits if limits is not None else column_right_limits(words, labels)
     owners: dict = {}
     for w in words:
-        if id(w) in exclude_word_ids or not is_amount_word(w["text"]):
+        if id(w) in exclude_word_ids:
+            continue
+        if "form_field" not in w and not is_amount_word(w["text"]):
             continue
         w_mid = _mid(w)
         same_line, above = [], []
         for key, bb in labels.items():
-            if not (w["x0"] >= bb["x0"] - 2 and w["x1"] <= limits[key] + 1):
+            if not in_column(w, bb["x0"] - 2, limits[key]):
                 continue
             d = w_mid - _mid(bb)
             if abs(d) <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
@@ -464,3 +513,17 @@ def extract_multi_code_section(section_words: list) -> tuple:
         else:
             orphans.extend(t for t in line.split() if is_amount_word(t))
     return pairs, orphans
+
+
+def unread_form_lines(section_words: list) -> list:
+    """Typed form-field lines in a multi-code section that are neither a full
+    code and amount nor already reported as an amount with no code ("Z STMT")."""
+    unread = []
+    for line in _words_to_lines([w for w in section_words if "form_field" in w]):
+        match = _MULTI_CODE_RE.match(line)
+        if match and match.end() == len(line):
+            continue
+        if not match and any(is_amount_word(t) for t in line.split()):
+            continue
+        unread.append(line)
+    return unread

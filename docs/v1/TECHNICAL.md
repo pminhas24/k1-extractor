@@ -41,6 +41,7 @@ k1-extractor/
 │   ├── page_grouper.py            Pass 2: groups PDF pages into partner units (main + continuation pages)
 │   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
 │   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
+│   ├── form_fields.py             Reads values typed into a fillable PDF's text fields
 │   ├── coordinate_validator.py    Pass 4: checks label coordinates against calibrated bounds, assigns confidence
 │   └── orchestrator.py            Ties all 4 passes into extract_all_k1s(pdf_path) → [ExtractionResult, ...]
 │
@@ -62,6 +63,11 @@ k1-extractor/
 │   ├── test_multi_partner.py      Multi-partner PDFs: one result per partner, routes and Excel
 │   ├── test_multi_code_extraction.py  Boxes 11/13/14/15/17/18/19/20 code/value pairs, section bounding
 │   ├── test_partner_type_item_g.py    2025 Item G checkboxes, including the IRS form in tests/pdfs/
+│   ├── test_part3_placement.py    Amounts land in their own boxes on the 2025 form; column limits
+│   ├── test_fillable_forms.py     Fillable PDFs that were not flattened
+│   ├── test_excel_numbers.py      Amounts are numeric cells, identifiers are text
+│   ├── test_click_away_edits.py   Preview edits: only real changes are saved
+│   ├── js_app.py, js/run_app.js   Run the real app.js under Node, if Node is installed
 │   ├── test_not_calibrated.py     "Not calibrated" labelling in results, app and Excel
 │   ├── test_zero_value_bug.py     Zero values are never treated as missing
 │   ├── test_calibrate.py          calibrate.py produces usable bounds
@@ -168,6 +174,17 @@ On the 2025 K-1 the general/limited partner question is Item G, answered with tw
 
 It never guesses. A plain `X` character only counts as a mark when it sits inside a box, so letters in nearby words can't tick a box. When the page has no Item G row (older layouts), `partner_type` falls back to the old `"H General partner or LLC"` text label kept in `legacy_labels`.
 
+**Fillable PDFs that were not flattened (`form_fields.py`)**
+
+A fillable K-1 that was filled in and simply saved keeps its values in form fields, which `extract_words()` does not return. `collect_form_words()` reads each filled text or choice field from pdfplumber's `page.annots` (including values inherited from a parent field) and turns it into words placed at the field's own position, so the same label and column rules decide which box a value belongs to. Typed words differ from printed ones in a few ways:
+
+- They are never labels, box numbers or check marks, so a typed `20` in Box 5 is $20.
+- Their column is decided by the middle of their field box.
+- A value that is also printed inside its box is not read twice. Hidden fields are ignored.
+- Text that is not one clear amount (`SEE STMT`), or a code with no amount, leaves the box blank with a warning quoting it.
+
+A filled field never just disappears: a field or page of fields that can't be read, and a typed dollar amount outside every box the app reads (such as Box 21), each give a `form_fields:` warning.
+
 #### Pass 4 — Coordinate Validation (`extractor/coordinate_validator.py`)
 
 **Purpose:** Confirm that the label found in Pass 3 is actually in the expected position on the page. Catches cases where a generic label text (e.g., `"Royalties"`) is found in a page footer or supplemental section rather than the actual Box 7 location.
@@ -186,6 +203,8 @@ It never guesses. A plain `X` character only counts as a mark when it sits insid
 - Item G that can't be decided → `"partner_type: Item G ..."` with a plain-language instruction
 - A box with more than one amount → `"{field_key}: found more than one amount ..."`
 - A multi-code amount with no code letter → `"{field_key}: found 31,950 with no code letter ..."`
+- Typed text that isn't an amount → `"{field_key}: found "SEE STMT", which is not one clear amount ..."`
+- Form fields that can't be read, or typed amounts no box claims → `"form_fields: ..."`
 
 Correcting a field by hand (`/edit`) removes that field's own warnings.
 
@@ -340,6 +359,8 @@ _RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
 ## 6. Known Limitations
 
 **PDF type:** Works only on digitally generated PDFs (Drake, UltraTax, ProConnect, Lacerte, GoSystem). Scanned/image PDFs return blank fields because pdfplumber cannot extract text from images.
+
+**Fillable PDFs:** Values in ordinary form fields are read. If the fields are damaged or only exist as an XFA form, the app warns and asks for a flattened copy (print to PDF) instead.
 
 **Temp files:** Each upload goes to its own `tempfile.mkdtemp()` directory. The previous batch's directories are removed on the next upload or Start Over, but the last batch stays in the OS temp folder after the app is closed.
 
