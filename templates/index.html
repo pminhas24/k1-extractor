@@ -40,6 +40,11 @@
 <!-- Screen 3: Preview & Filter -->
 <div id="screen-preview" class="screen">
   <h1>Preview &amp; Filter</h1>
+  <p id="calibration-banner" hidden>
+    <strong>Not calibrated:</strong> there is no calibration file for this tax year,
+    so values have not been position-checked. Review them against the PDF, or run
+    calibrate.py to turn on confidence checks.
+  </p>
   <div id="field-filter">
     <strong>Show fields:</strong>
     {% for f in field_options %}

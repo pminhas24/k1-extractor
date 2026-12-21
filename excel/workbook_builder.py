@@ -43,6 +43,19 @@ def _field_confidence(field_val) -> str:
     return "not_found"
 
 
+# Human-readable confidence labels for the partner sheets' Confidence column.
+_CONFIDENCE_LABELS = {
+    "high": "High",
+    "low": "Low (check)",
+    "not_found": "Not found",
+    "not_calibrated": "Not calibrated",
+}
+
+
+def _confidence_label(confidence: str) -> str:
+    return _CONFIDENCE_LABELS.get(confidence, confidence)
+
+
 def _build_analysis_sheet(ws, results):
     # Fix 1: only include identity columns once (hardcoded first 5);
     # skip those same fields from the FIELD_MAP loop.
@@ -81,8 +94,9 @@ def _build_summary_sheet(ws, results, calibrated: bool = True):
         ws.merge_cells("A1:F1")
         note_cell = ws["A1"]
         note_cell.value = (
-            "Note: Running without calibration file — all extracted values shown as "
-            "high confidence. Run calibrate.py for validated confidence scoring."
+            "Not calibrated: there is no calibration file for this tax year, so "
+            "extracted values were not position-checked and are labelled "
+            "\"Not calibrated\". Run calibrate.py for validated confidence scoring."
         )
         note_cell.font = Font(italic=True, color="595959")
         note_cell.alignment = Alignment(wrap_text=True)
@@ -112,7 +126,7 @@ def _build_summary_sheet(ws, results, calibrated: bool = True):
 
 
 def _build_partner_sheet(ws, result):
-    ws.append(["Field", "Value"])
+    ws.append(["Field", "Value", "Confidence"])
     for cell in ws[1]:
         cell.font = _HEADER_FONT
 
@@ -124,7 +138,7 @@ def _build_partner_sheet(ws, result):
         if not section_fields:
             continue
 
-        ws.append([f"── {section} ──", ""])
+        ws.append([f"── {section} ──", "", ""])
         ws[ws.max_row][0].font = Font(bold=True)
 
         for key, defn in section_fields:
@@ -132,12 +146,17 @@ def _build_partner_sheet(ws, result):
             if isinstance(fv, list):
                 for mc in fv:
                     label = f"  {defn['display_name']} Code {mc.code}"
-                    ws.append([label, mc.value])
+                    ws.append([label, mc.value, _confidence_label(mc.confidence)])
                     if mc.confidence == "low":
                         ws[ws.max_row][1].fill = _AMBER
             else:
                 display = _field_display(fv)
-                ws.append([defn["display_name"], display])
+                if isinstance(fv, FieldValue) and fv.corrected:
+                    label = "Corrected by hand"
+                else:
+                    label = _confidence_label(
+                        fv.confidence if isinstance(fv, FieldValue) else "not_found")
+                ws.append([defn["display_name"], display, label])
                 if isinstance(fv, FieldValue) and fv.confidence == "low":
                     ws[ws.max_row][1].fill = _AMBER
 

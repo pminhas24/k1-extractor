@@ -61,7 +61,9 @@ def test_single_partner_fixture_extracts_exact_values(
     assert result.partnership_name == f"Test Partnership {vendor.capitalize()} LLC"
 
     assert result.fields["box_1"].value == box1
-    assert result.fields["box_1"].confidence == "high"
+    # The repo ships no calibration file, so values are labelled not calibrated.
+    assert result.calibrated is False
+    assert result.fields["box_1"].confidence == "not_calibrated"
 
     # Multi-code box: exact code/value pairs, in document order.
     got = [(mc.code, mc.value) for mc in result.fields["box_20"]]

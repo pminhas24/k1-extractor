@@ -55,8 +55,9 @@ def test_extract_k1_finds_box_1(mock_plumber, tmp_path):
 
     assert "box_1" in result.fields
     assert result.fields["box_1"].value == "45,230"
-    # Without a calibration file, confidence is "high" (Fix 4: skip noisy low_confidence warnings)
-    assert result.fields["box_1"].confidence == "high"
+    # Without a calibration file nothing was position-checked, so the value is
+    # labelled "not_calibrated" rather than claiming "high" confidence.
+    assert result.fields["box_1"].confidence == "not_calibrated"
     assert result.calibrated is False
 
 
