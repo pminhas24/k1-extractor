@@ -26,7 +26,7 @@ from collections import defaultdict
 import pdfplumber
 
 from extractor.field_map import FIELD_MAP
-from extractor.field_extractor import find_label_position
+from extractor.field_extractor import find_field_label
 from extractor.page_grouper import group_pages
 
 
@@ -58,7 +58,7 @@ def calibrate(samples_dir: str, tax_year: str) -> dict:
                     all_words.extend(raw_pages[idx][1])
 
                 for field_key, field_def in FIELD_MAP.items():
-                    bbox = find_label_position(all_words, field_def["label"])
+                    bbox = find_field_label(all_words, field_def)
                     if bbox:
                         field_coords[field_key].append({
                             "x0": bbox["x0"], "top": bbox["top"],

@@ -193,3 +193,126 @@ def extract_multi_code_pairs(section_words: list) -> list:
                 "value": match.group(2).strip(),
             })
     return results
+
+
+# ---------------------------------------------------------------------------
+# Item G (2025 form): "General partner or LLC member-manager" vs "Limited
+# partner or other LLC member" is answered with two checkboxes, so the value
+# cannot be read as text to the right of a label. read_item_g decides from the
+# checkbox evidence (form-field widgets, drawn boxes, mark glyphs) and never
+# guesses when that evidence is missing or contradictory.
+# ---------------------------------------------------------------------------
+
+ITEM_G_LABEL = "G General partner or LLC"
+ITEM_G_LIMITED_LABEL = "Limited partner or other LLC"
+ITEM_G_GENERAL = "General partner or LLC member-manager"
+ITEM_G_LIMITED = "Limited partner or other LLC member"
+
+# Single glyphs tax software prints inside (or instead of) a checkbox.
+MARK_TEXTS = frozenset({"X", "x", "✓", "✔", "✗", "✘", "☑", "☒", "■", "●"})
+
+_ITEM_G_REGION_WIDTH = 30.0   # how far left of the option text a box/mark may sit
+_ITEM_G_ROW_TOLERANCE = 6.0   # max vertical offset between box centre and text row
+
+
+def _vcenter(obj: dict) -> float:
+    return obj.get("doctop", obj["top"]) + (obj["bottom"] - obj["top"]) / 2
+
+
+def _hcenter(obj: dict) -> float:
+    return (obj["x0"] + obj["x1"]) / 2
+
+
+def _is_mark_word(word: dict) -> bool:
+    return word.get("text", "").strip() in MARK_TEXTS
+
+
+def _inside(obj: dict, box: dict, pad: float = 2.0) -> bool:
+    bx_top = box.get("doctop", box["top"])
+    bx_bottom = bx_top + (box["bottom"] - box["top"])
+    return (box["x0"] - pad <= _hcenter(obj) <= box["x1"] + pad
+            and bx_top - pad <= _vcenter(obj) <= bx_bottom + pad)
+
+
+def _option_state(option_x0: float, row_center: float, boxes: list, marks: list) -> tuple:
+    """Return (has_box, checked) for one Item G option whose text starts at option_x0."""
+    def in_region(obj):
+        return (obj["x0"] >= option_x0 - _ITEM_G_REGION_WIDTH
+                and obj["x1"] <= option_x0 + 1.0
+                and abs(_vcenter(obj) - row_center) <= _ITEM_G_ROW_TOLERANCE)
+
+    region_boxes = [b for b in boxes if in_region(b)]
+    if region_boxes:
+        checked = (
+            any(b.get("checked") is True for b in region_boxes)
+            or any(_inside(m, b) for m in marks for b in region_boxes)
+        )
+        return True, checked
+    # No box graphics at all (flattened text-only output): a standalone mark
+    # (its own word, or a dingbat glyph) just left of the option text is the
+    # answer. Characters that are part of longer words never count here.
+    return False, any(
+        in_region(m) for m in marks
+        if m.get("source") != "glyph" or m.get("standalone")
+    )
+
+
+def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
+    """Read the 2025 Item G checkbox pair.
+
+    words:      pdfplumber word dicts for one partner's page group.
+    checkboxes: {"boxes": [...], "marks": [...]} from
+                extractor.checkboxes.collect_checkboxes. Each box is a bbox dict
+                with "checked": True / False / None (None = drawn box, state
+                unknown, decided by marks inside it). Marks are bbox dicts of
+                check glyphs or strokes; a "glyph" mark only counts outside a
+                box when it is "standalone" (a dingbat check character).
+
+    Returns None when there is no Item G checkbox row (older layouts), so the
+    caller can fall back to the legacy label. Otherwise returns
+    {"value": str, "status": "checked" | "none" | "both" | "unreadable",
+     "label_bbox": dict}.
+    """
+    checkboxes = checkboxes or {}
+    boxes = list(checkboxes.get("boxes", []))
+    # Mark glyphs often land in the word stream between "G" and "General";
+    # drop them before matching the label, and treat them as marks.
+    mark_words = [w for w in words if _is_mark_word(w)]
+    plain = [w for w in words if not _is_mark_word(w)]
+    marks = list(checkboxes.get("marks", [])) + mark_words
+
+    g_bbox = find_label_position(plain, ITEM_G_LABEL)
+    if g_bbox is None:
+        return None
+
+    unreadable = {"value": "", "status": "unreadable", "label_bbox": g_bbox}
+    row_center = _vcenter(g_bbox)
+    limited_bbox = find_label_position(plain, ITEM_G_LIMITED_LABEL)
+    if (limited_bbox is None
+            or abs(_vcenter(limited_bbox) - row_center) > _ITEM_G_ROW_TOLERANCE
+            or limited_bbox["x0"] < g_bbox["x1"]):
+        return unreadable
+
+    general_x0 = g_bbox["words"][1]["x0"]   # where the "General ..." option text starts
+    general_has_box, general_checked = _option_state(general_x0, row_center, boxes, marks)
+    limited_has_box, limited_checked = _option_state(
+        limited_bbox["x0"], _vcenter(limited_bbox), boxes, marks)
+
+    if general_checked and limited_checked:
+        return {"value": "", "status": "both", "label_bbox": g_bbox}
+    if general_checked:
+        return {"value": ITEM_G_GENERAL, "status": "checked", "label_bbox": g_bbox}
+    if limited_checked:
+        return {"value": ITEM_G_LIMITED, "status": "checked", "label_bbox": g_bbox}
+    if general_has_box and limited_has_box:
+        return {"value": "", "status": "none", "label_bbox": g_bbox}
+    return unreadable
+
+
+def find_field_label(words: list, field_def: dict) -> dict | None:
+    """find_label_position on a FIELD_MAP entry's label, then its legacy_labels."""
+    for label in [field_def["label"], *field_def.get("legacy_labels", [])]:
+        bbox = find_label_position(words, label)
+        if bbox is not None:
+            return bbox
+    return None

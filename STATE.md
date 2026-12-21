@@ -13,12 +13,14 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Last verifier verdict:** PASS on the zero-value bugfix, 2026-07-20.
 - **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
-- **Known gap (not fixed, out of scope):** `field_map.py` has no field for K-1 Item I1
-  ("What type of entity is this partner?" — Individual/Corporation/LLC/etc). The
-  existing `partner_type` field maps to Item H ("General partner or LLC member-manager
-  / Limited partner or other LLC member") — a different line entirely. If "Partner
-  Type" meaning I1 is ever requested, it needs a NEW field_map.py entry, not a rename
-  of `partner_type`.
+- **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
+  question is Item G, answered with checkboxes. `partner_type` now reads it with
+  `field_extractor.read_item_g` from checkbox evidence collected by
+  `extractor/checkboxes.py` (widgets, drawn boxes, X/check glyphs). Neither, both or
+  unreadable boxes give an empty value with confidence "low" plus a `partner_type:`
+  warning, never a guess. The old "H General partner or LLC" text label is kept as
+  `legacy_labels` for the older free-text layout. Item I1 is the separate
+  `entity_type` field.
 
 ## Facts learned
 

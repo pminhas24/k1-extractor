@@ -33,7 +33,11 @@ FIELD_MAP = {
         "search_direction": "below",
     },
     "partner_type": {
-        "label": "H General partner or LLC",
+        # 2025 form: Item G, answered with two checkboxes (read by
+        # field_extractor.read_item_g). The Item H text label is kept for the
+        # older free-text layout.
+        "label": "G General partner or LLC",
+        "legacy_labels": ["H General partner or LLC"],
         "display_name": "Partner Type",
         "section": "Partner Information",
         "search_direction": "right",

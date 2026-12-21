@@ -155,6 +155,7 @@ async function renderPreview() {
 
   html += '</tbody></table>';
   tableContainer.innerHTML = html;
+  renderWarnings();
 
   // Inline edit handler
   tableContainer.querySelectorAll('td[contenteditable="true"]').forEach(cell => {
@@ -201,6 +202,27 @@ async function renderPreview() {
       if (freshCell) freshCell.style.background = accepted ? '#d1fae5' : '#fecaca';
     });
   });
+}
+
+// Extraction warnings (for example an unreadable Item G checkbox) are listed
+// under the table so a reviewer sees them before exporting. textContent keeps
+// PDF-derived text from being interpreted as HTML.
+function renderWarnings() {
+  const panel = document.getElementById('warnings-panel');
+  const list = document.getElementById('warnings-list');
+  if (!panel || !list) return;
+  list.innerHTML = '';
+  previewData.forEach(result => {
+    const who = result.partner_name
+      || (result.source_file || '').split(/[\\/]/).pop()
+      || 'Unknown file';
+    (result.warnings || []).forEach(w => {
+      const li = document.createElement('li');
+      li.textContent = `${who}: ${w}`;
+      list.appendChild(li);
+    });
+  });
+  panel.hidden = list.children.length === 0;
 }
 
 document.querySelectorAll('.col-toggle').forEach(cb => {
