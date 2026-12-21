@@ -113,3 +113,36 @@ def test_a_small_number_alone_beside_its_label_is_an_amount():
 def test_a_percentage_is_not_an_amount():
     fields, _ = _extract_fields(_row(300, (36, "Interest income"), (300, "20 %")), None)
     assert fields["box_5"].value == ""
+
+
+# ---------------------------------------------------------------- found in verification
+
+@pytest.mark.parametrize("text", ["STMT", "USD", "see attached", "A"])
+def test_a_small_number_followed_by_other_text_is_flagged(text):
+    fields, warnings = _extract_fields(_row(300, (36, "Interest income"), (300, f"5 {text}")), None)
+    assert (fields["box_5"].value, fields["box_5"].confidence) == ("", "low")
+    assert len([w for w in warnings if w.startswith("box_5:")]) == 1
+
+
+def test_a_small_number_followed_by_other_text_is_flagged_on_the_real_form(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"box_5": "5 STMT", "box_15": [("", "7 STMT")]}))
+    assert _value(result, "box_5") == "" and _value(result, "box_15") == []
+    assert len(_warnings(result, "box_5")) == len(_warnings(result, "box_15")) == 1
+
+
+@pytest.mark.parametrize("footer", [(), ((765, 36, "Test Tax Software"),)])
+def test_a_page_number_is_not_a_box_20_amount(footer):
+    words = (_row(300, (36, "Other information")) + _row(320, (46, "Z 12,000"))
+             + _row(750, (300, "2")))
+    for top, x, text in footer:
+        words += _row(top, (x, text))
+    fields, warnings = _extract_fields(words, None)
+    assert [(c.code, c.value) for c in fields["box_20"]] == [("Z", "12,000")]
+    assert not [w for w in warnings if w.startswith("box_20:")]
+
+
+def test_a_page_number_right_under_the_last_label_is_not_read_as_its_amount():
+    fields, warnings = _extract_fields(
+        _row(740, (36, "Ending capital account")) + _row(752, (300, "2")), None)
+    assert (fields["capital_ending"].value, fields["capital_ending"].confidence) == ("", "low")
+    assert len([w for w in warnings if w.startswith("capital_ending:")]) == 1

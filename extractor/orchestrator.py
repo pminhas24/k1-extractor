@@ -23,6 +23,8 @@ from extractor.field_extractor import (
     box_number_tokens,
     beginning_column_words,
     doubtful_small_numbers,
+    drop_page_numbers,
+    not_amount_numbers,
     unclaimed_form_amounts,
     MARK_TEXTS,
 )
@@ -127,7 +129,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     # Where the next column starts to the right of each label (Part III has two).
     right_limits = column_right_limits(printed_words, found_labels)
     box_numbers = box_number_tokens(printed_words, found_labels)
-    structural_ids = all_label_word_ids | {id(w) for w in box_numbers}
+    structural_ids = all_label_word_ids | {
+        id(w) for w in not_amount_numbers(printed_words, box_numbers)}
     # Every amount word goes to exactly one label: same line to its left, else the
     # nearest label just above it, within its own column. Labels' own words
     # ("179", "1250") and check marks are never amounts.
@@ -174,7 +177,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and bb.get("doctop", bb["top"]) > label_doctop
             ] + [
                 w.get("doctop", w["top"]) - 1 for w in box_numbers
-                if col_left <= w["x0"] < col_right
+                if col_left <= w["x0"] < label_bbox["x0"]
                 and w.get("doctop", w["top"]) > label_doctop + 3
             ]
             section_end = min(later) if later else float("inf")
@@ -184,6 +187,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and in_column(w, col_left, col_right)
                 and id(w) not in structural_ids
             ]
+            if section_end == float("inf"):
+                section_words = drop_page_numbers(section_words, label_bbox)
             claimed_ids.update(id(w) for w in section_words)
             codes, orphans = extract_multi_code_section(section_words)
             fields[field_key] = [

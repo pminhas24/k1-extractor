@@ -146,7 +146,7 @@ On the 2025 IRS form each amount is printed in a field box just **below** its la
 2. **Owner:** the label on the same line to the word's left (centres within 4 pt), or else the nearest label above it whose centre is 4–20 pt higher.
 3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Item K1 liabilities work the same way: an ending amount alone is read, but any amount in the Beginning column, alone or with an ending amount, leaves the liability blank with a warning (`beginning_column_words()`). Amount words that fit no label are left unplaced.
 
-Label words ("179" in "Section 179 deduction"), box numbers and check marks are never amounts. A bare 1–23 is a box number when a label follows it closely in the same column (`box_number_tokens()`); inside a box's amount area it is an amount. If it could be either (`doubtful_small_numbers()`), the box is left blank with a warning, unless a clear amount stands next to it. Since each word has one owner, the old "same amount in adjacent boxes" dedup pass is gone, so Box 1 and Box 14 can share an amount.
+Label words ("179" in "Section 179 deduction"), box numbers and check marks are never amounts. A bare 1–23 is a box number when that box's own label follows it (`not_amount_numbers()`); inside a box's amount area it is an amount. `5 STMT` or a possible page number can't be told apart, so it is treated as doubtful. If it could be either (`doubtful_small_numbers()`), the box is left blank with a warning, unless a clear amount stands next to it. Since each word has one owner, the old "same amount in adjacent boxes" dedup pass is gone, so Box 1 and Box 14 can share an amount.
 
 `AMOUNT_RE` accepts what forms print: `250`, `12000`, `1,234`, `1,234.56`, `(1,234)`, `-250`, `$1,234`, `0`. Parentheses must balance.
 
@@ -162,7 +162,7 @@ Used for the answers printed below their label: `partnership_name`, `partner_nam
 
 `identity.py` decides what may be read there:
 
-- **Item area:** `item_area_bottom()` ends the area at the next lettered item or known label, so a blank item never returns another item's label.
+- **Item area:** `item_area_bottom()` ends the area at the next lettered item or numbered box, so a blank item never returns another item's label.
 - **SSN/TIN:** `find_tin()` accepts only an SSN or EIN, with dashes, spaces or neither, including masked ones such as `***-**-1234`. Any other text gives a blank value and a warning.
 - **Names:** if the first line looks like an address (`looks_like_address()`), the name is left blank with a warning quoting it.
 
