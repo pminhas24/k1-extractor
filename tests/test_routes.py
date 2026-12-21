@@ -255,6 +255,6 @@ def test_edit_targets_correct_file_when_order_scrambled(client):
     name_col = headers.index("Partner Name")
     box1_col = headers.index("Box 1: Ordinary Business Income (Loss)")
     rows = {row[name_col]: row[box1_col] for row in ws.iter_rows(min_row=2, values_only=True)}
-    assert rows["Bravo Partner"] == "99,999"
-    assert rows["Alpha Partner"] == "11,111"
-    assert rows["Charlie Partner"] == "33,333"
+    assert rows["Bravo Partner"] == 99999
+    assert rows["Alpha Partner"] == 11111
+    assert rows["Charlie Partner"] == 33333

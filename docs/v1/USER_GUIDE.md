@@ -339,6 +339,8 @@ This is the main sheet. One row per partner, one column per K-1 field. Use this 
 - Filtering to show only partners with a specific value
 - Cross-partner comparisons
 
+Amounts are real numbers, so you can sum and sort them; negatives show in parentheses. EINs, SSNs and the tax year are text. Boxes with letter codes (such as Box 20) show all codes in one text cell here; each partner's own sheet lists every code as a separate number.
+
 Row colors:
 - **Green** — all fields extracted cleanly
 - **Amber** — one or more fields were low confidence (check those values)

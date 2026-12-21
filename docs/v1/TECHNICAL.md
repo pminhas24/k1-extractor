@@ -285,7 +285,9 @@ Wide analytical view: one row per partner, one column per field.
 
 **Row fill:** Entire row colored green (clean), amber (any warnings), or red (any errors). Row 1 is bold header, no fill.
 
-**Multi-code fields (boxes 11, 13, 14, 15, 17, 18, 19, 20):** Rendered as a single cell, semicolon-delimited: `"Z=12,000; AH=3,500"`.
+**Multi-code fields (boxes 11, 13, 14, 15, 17, 18, 19, 20):** Rendered as a single cell, semicolon-delimited: `"Z=12,000; AH=3,500"`. This one cell holds several amounts, so it is text; the partner sheets have each code as its own number.
+
+**Amounts:** Written as real numbers by `_write_amount()` with the format `#,##0;(#,##0)`, or `#,##0.00;(#,##0.00)` when the form shows cents. `(7,500)` becomes `-7500`. The partner sheets do the same. Text that is not clearly one amount stays as typed. EINs, SSNs, tax year and the other `_TEXT_FIELD_KEYS` always stay text.
 
 **Not-found fields:** Displayed as `"—"`.
 

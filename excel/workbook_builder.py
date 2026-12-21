@@ -27,6 +27,29 @@ _ANALYSIS_SKIP_KEYS = frozenset({"partnership_name", "partnership_ein", "partner
 _ANALYSIS_FIELD_KEYS = [k for k in _ALL_FIELD_KEYS if k not in _ANALYSIS_SKIP_KEYS]
 
 
+# Identifiers, names and the Schedule K-3 checkbox are text even when they look
+# like numbers; every other field holds a dollar amount.
+_TEXT_FIELD_KEYS = _ANALYSIS_SKIP_KEYS | {"partner_type", "entity_type", "box_16"}
+
+# Dollar amounts as printed or typed: 12000, 1,234.56, $1,234, -250, (1,234).
+_AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?)(\))?")
+
+
+def _write_amount(cell, text: str) -> None:
+    """Turn an amount cell into a real number; parentheses and a minus are
+    negative. Anything that isn't clearly one amount stays as typed."""
+    match = _AMOUNT_RE.fullmatch(text.strip())
+    if not match:
+        return
+    opening, minus, digits, cents, closing = match.groups()
+    if bool(opening) != bool(closing) or (opening and minus):
+        return
+    digits = digits.replace(",", "")
+    number = float(digits) if cents else int(digits)
+    cell.value = -number if opening or minus else number
+    cell.number_format = "#,##0.00;(#,##0.00)" if cents else "#,##0;(#,##0)"
+
+
 def _field_display(field_val) -> str:
     if isinstance(field_val, list):
         return "; ".join(f"{mc.code}={mc.value}" for mc in field_val)
@@ -81,6 +104,12 @@ def _build_analysis_sheet(ws, results):
         ws.append(row)
 
         row_idx = ws.max_row
+        first_field_col = len(row) - len(_ANALYSIS_FIELD_KEYS) + 1
+        for col, key in enumerate(_ANALYSIS_FIELD_KEYS, start=first_field_col):
+            fv = result.fields.get(key)
+            # A multi-code box joins its codes in one cell ("Z=12,000; AH=3,500"), so it stays text.
+            if key not in _TEXT_FIELD_KEYS and isinstance(fv, FieldValue):
+                _write_amount(ws.cell(row=row_idx, column=col), fv.value)
         fill = _GREEN if not result.warnings and not result.errors else (
             _RED if result.errors else _AMBER
         )
@@ -147,6 +176,7 @@ def _build_partner_sheet(ws, result):
                 for mc in fv:
                     label = f"  {defn['display_name']} Code {mc.code}"
                     ws.append([label, mc.value, _confidence_label(mc.confidence)])
+                    _write_amount(ws[ws.max_row][1], mc.value)
                     if mc.confidence == "low":
                         ws[ws.max_row][1].fill = _AMBER
             else:
@@ -157,6 +187,8 @@ def _build_partner_sheet(ws, result):
                     label = _confidence_label(
                         fv.confidence if isinstance(fv, FieldValue) else "not_found")
                 ws.append([defn["display_name"], display, label])
+                if key not in _TEXT_FIELD_KEYS:
+                    _write_amount(ws[ws.max_row][1], display)
                 if isinstance(fv, FieldValue) and fv.confidence == "low":
                     ws[ws.max_row][1].fill = _AMBER
 
