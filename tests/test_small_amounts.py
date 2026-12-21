@@ -187,3 +187,34 @@ def test_a_lone_small_number_far_below_the_last_code_is_flagged():
              + _row(380, (300, "9")) + _row(750, (36, "Test Tax Software")))
     _, warnings = _extract_fields(words, None)
     assert [w for w in warnings if w.startswith("box_20:") and "9" in w]
+
+
+@pytest.mark.parametrize("size", [8, 10])
+@pytest.mark.parametrize("down", [-1, 0, 1, 2])
+def test_small_capital_amounts_level_with_the_printed_form_text(tmp_path, size, down):
+    """The form prints "(attach explanation)" on the Other increase row."""
+    from tests.test_part3_placement import gen
+    rows = dict(gen.FORM_2025_CAPITAL_ROWS)
+    text = [_text_in_box(302.4, top + down, bottom + down, "5", size) for top, bottom in rows.values()]
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    assert {k: _value(result, k) for k in rows} == {k: "5" for k in rows}
+
+
+def _on_page_two(words):
+    return [{**w, "doctop": w["doctop"] + 792} for w in words]
+
+
+@pytest.mark.parametrize("x", [100, 200, 306, 325])
+def test_text_on_the_next_page_does_not_affect_a_small_amount(x):
+    words = (_row(300, (36, "Interest income"), (300, "12"))
+             + _on_page_two(_row(300, (x, "Supplemental information"))))
+    fields, warnings = _extract_fields(words, None)
+    assert fields["box_5"].value == "12"
+    assert not [w for w in warnings if w.startswith("box_5:")]
+
+
+@pytest.mark.parametrize("gap", [3, 12, 25])
+def test_a_statement_reference_with_wide_spaces_is_still_doubtful(gap):
+    words = _row(300, (36, "Interest income"), (300, "STMT"), (324 + gap, "3"))
+    fields, _ = _extract_fields(words, None)
+    assert (fields["box_5"].value, fields["box_5"].confidence) == ("", "low")

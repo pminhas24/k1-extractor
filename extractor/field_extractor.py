@@ -488,7 +488,7 @@ def box_number_tokens(words: list, label_bboxes: dict) -> list:
     starts = _column_starts(words, label_bboxes)
 
     def belongs_to(v, w):
-        return (0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(v["top"] - w["top"]) < 3
+        return (0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(_doctop(v) - _doctop(w)) < 3
                 and (_has_letter(v["text"]) or v["text"] == "%")
                 and not any(w["x1"] <= x <= v["x1"] for x in starts))
 
@@ -512,7 +512,7 @@ def not_amount_numbers(words: list, box_numbers: list) -> list:
     that box's own label, or a percentage. In "5 STMT" the 5 is not one."""
     return [
         w for w in box_numbers
-        if any(0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(v["top"] - w["top"]) < 3
+        if any(0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(_doctop(v) - _doctop(w)) < 3
                and v["text"].lower() in ("%", _BOX_LABEL_STARTS.get(w["text"].lower()))
                for v in words)
     ]
@@ -533,7 +533,7 @@ def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: 
 
     A bare 1-23 is doubtful when:
     - text follows it further along the same line;
-    - text that isn't a label comes before it ("See Statement 3");
+    - text that isn't a label comes right before it ("See Statement 3");
     - it equals the box's own number and the form doesn't print that number in
       its usual place left of the label;
     - it may be the page number.
@@ -541,8 +541,9 @@ def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: 
     own_number_seen = _box_number_before(printed_words, label_bbox) is not None
 
     def follows_text(w):
-        return any(label_bbox["x0"] - 15 <= v["x0"] and v["x1"] <= w["x0"]
-                   and abs(v["top"] - w["top"]) < 3 and _has_letter(v["text"])
+        return any(label_bbox["x0"] - 15 <= v["x0"]
+                   and 0 <= w["x0"] - v["x1"] <= _MAX_WORD_GAP
+                   and abs(_doctop(v) - _doctop(w)) < 3 and _has_letter(v["text"])
                    and id(v) not in label_ids
                    for v in printed_words)
 
@@ -553,7 +554,7 @@ def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: 
             or _is_page_number(w, printed_words)
             or follows_text(w)
             or any(v["x0"] > w["x1"] and v["x1"] <= right_limit + 1
-                   and abs(v["top"] - w["top"]) < 3 and _has_letter(v["text"])
+                   and abs(_doctop(v) - _doctop(w)) < 3 and _has_letter(v["text"])
                    for v in printed_words))
     ]
 
