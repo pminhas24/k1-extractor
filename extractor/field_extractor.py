@@ -309,10 +309,142 @@ def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
     return unreadable
 
 
+def find_all_label_positions(words: list, label: str) -> list:
+    """Every place the label's tokens appear consecutively, in reading order."""
+    found = []
+    start = 0
+    while start < len(words):
+        bbox = find_label_position(words[start:], label)
+        if bbox is None:
+            break
+        found.append(bbox)
+        start = next(i for i, w in enumerate(words) if w is bbox["words"][0]) + 1
+    return found
+
+
+def _follows_box_number(words: list, bbox: dict) -> bool:
+    """True when a box-number token ("15", "9a") sits just left of the label on its line."""
+    first = bbox["words"][0]
+    return any(
+        _BOX_NUMBER_TOKEN_RE.match(w["text"])
+        and 0 <= first["x0"] - w["x1"] <= 25
+        and abs(w["top"] - first["top"]) < 3
+        for w in words
+    )
+
+
 def find_field_label(words: list, field_def: dict) -> dict | None:
-    """find_label_position on a FIELD_MAP entry's label, then its legacy_labels."""
+    """find_label_position on a FIELD_MAP entry's label, then its legacy_labels.
+
+    When a label's text appears more than once (on the 2025 form "Credits" is
+    also in the Part III title), the occurrence printed right after a box
+    number wins; otherwise the first one in reading order."""
     for label in [field_def["label"], *field_def.get("legacy_labels", [])]:
-        bbox = find_label_position(words, label)
-        if bbox is not None:
-            return bbox
+        matches = find_all_label_positions(words, label)
+        if matches:
+            numbered = [m for m in matches if _follows_box_number(words, m)]
+            return (numbered or matches)[0]
     return None
+
+
+# ---------------------------------------------------------------------------
+# Amount placement (Part III, capital account, liabilities).
+#
+# On the 2025 IRS form each amount is printed in a field box just BELOW its
+# label, and Part III has two columns. Each amount word is given to exactly
+# one label: the label on the same line to its left, or else the nearest label
+# just above it, and only labels in its own column count. A box that ends up
+# with two different amounts is left blank and flagged, never guessed.
+# ---------------------------------------------------------------------------
+
+# Dollar amounts as printed: 250, 12000, 1,234, 1,234.56, (1,234), -250, $1,234, 0.
+AMOUNT_RE = re.compile(r"^\(?-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\)?$")
+# Box numbers printed next to labels on the K-1 (boxes 1-23, e.g. "9a", "21").
+_BOX_NUMBER_TOKEN_RE = re.compile(r"^(?:[1-9]|1[0-9]|2[0-3])[a-c]?$", re.IGNORECASE)
+
+_SAME_LINE_TOLERANCE = 4.0   # value centre within this of the label centre = same line
+_BELOW_MAX = 20.0            # value box centre at most this far below its label centre
+
+
+def is_amount_word(text: str) -> bool:
+    text = text.strip()
+    if not AMOUNT_RE.match(text) or _BOX_NUMBER_TOKEN_RE.match(text):
+        return False
+    return text.startswith("(") == text.endswith(")")
+
+
+def _mid(obj: dict) -> float:
+    return obj.get("doctop", obj["top"]) + (obj["bottom"] - obj["top"]) / 2
+
+
+def box_number_tokens(words: list) -> list:
+    """Box-number words ("14", "9a") printed just left of a label on their line."""
+    return [
+        w for w in words
+        if _BOX_NUMBER_TOKEN_RE.match(w["text"])
+        and any(0 < v["x0"] - w["x1"] <= 20 and abs(v["top"] - w["top"]) < 3
+                for v in words if v is not w)
+    ]
+
+
+def column_right_limits(words: list, label_bboxes: dict) -> dict:
+    """For each found label, the x where the next column to its right starts.
+
+    Column starts are other labels' left edges and box-number tokens that sit
+    just left of a word on their line (the "14" before "Self-employment ...").
+    No column to the right gives float("inf")."""
+    starts = [bb["x0"] for bb in label_bboxes.values() if bb is not None]
+    starts += [w["x0"] for w in box_number_tokens(words)]
+    limits = {}
+    for key, bb in label_bboxes.items():
+        if bb is None:
+            continue
+        right = [x for x in starts if x > bb["x1"] + 1]
+        limits[key] = min(right) if right else float("inf")
+    return limits
+
+
+def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
+                  limits: dict | None = None) -> dict:
+    """Give every amount word to at most one label. Returns {field_key: [words]}.
+
+    Owner: the label on the same line to the word's left (closest one), else the
+    nearest label above it within _BELOW_MAX, counting only labels whose column
+    holds the word. Words that fit no label are left unplaced."""
+    labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
+    limits = limits if limits is not None else column_right_limits(words, labels)
+    owners: dict = {}
+    for w in words:
+        if id(w) in exclude_word_ids or not is_amount_word(w["text"]):
+            continue
+        w_mid = _mid(w)
+        same_line, above = [], []
+        for key, bb in labels.items():
+            if not (w["x0"] >= bb["x0"] - 2 and w["x1"] <= limits[key] + 1):
+                continue
+            d = w_mid - _mid(bb)
+            if abs(d) <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
+                same_line.append((bb["x1"], key))
+            elif _SAME_LINE_TOLERANCE < d <= _BELOW_MAX:
+                above.append((_mid(bb), key))
+        if same_line:
+            owner = max(same_line)[1]
+        elif above:
+            owner = max(above)[1]
+        else:
+            continue
+        owners.setdefault(owner, []).append(w)
+    return owners
+
+
+def extract_multi_code_section(section_words: list) -> tuple:
+    """Like extract_multi_code_pairs, but also returns amounts found on a line
+    with no code letter (so they can be flagged instead of silently lost)."""
+    pairs, orphans = [], []
+    for line in _words_to_lines(section_words):
+        match = _MULTI_CODE_RE.match(line.strip())
+        if match:
+            pairs.append({"code": match.group(1), "value": match.group(2).strip()})
+        else:
+            orphans.extend(t for t in line.split() if is_amount_word(t))
+    return pairs, orphans

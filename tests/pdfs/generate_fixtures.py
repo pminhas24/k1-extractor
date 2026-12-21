@@ -11,6 +11,7 @@ ALL data is synthetic per GOAL.md hard constraint 3:
 Usage:  python tests/pdfs/generate_fixtures.py  (from repo root; writes into tests/pdfs/)
 """
 import os
+import re
 
 PAGE_W, PAGE_H = 612, 792
 FONT_SIZE = 10
@@ -349,6 +350,211 @@ ITEM_G_PARTNERS = {
 }
 
 
+# ---------------------------------------------------------------------------
+# The real 2025 IRS Schedule K-1 (Form 1065), "flattened": values printed into
+# the form's own field boxes the way a PDF viewer prints filled form fields,
+# with the fields removed. Built as an incremental update on top of the
+# committed IRS form in test_k1_partner3.pdf (that file is only read, never
+# changed): the update keeps the form's own page content, drops the earlier
+# test overlay, the fields and the AcroForm, and adds one uncompressed content
+# stream with the values. Still stdlib only and byte-for-byte deterministic.
+# ---------------------------------------------------------------------------
+
+IRS_2025_FORM = "test_k1_partner3.pdf"
+FORM_H = 792
+
+# Field boxes on the 2025 form, as (x0, x1, top, bottom) in top-based points,
+# read from the form's own field widgets. Amount boxes are right-aligned, code
+# boxes centred, like the form fields they come from.
+_P3_LEFT = (331.2, 445.6)
+_P3_CODE_L = (309.6, 331.2)
+_P3_CODE_R = (446.4, 468.0)
+_P3_AMT_R = (468.0, 574.0)
+_CAP = (194.4, 302.4)
+FORM_2025_AMOUNT_BOXES = {
+    "box_1": (82, 96), "box_2": (106, 120), "box_3": (129.9, 144),
+    "box_4a": (154, 168), "box_4b": (178, 192), "box_4c": (202, 216),
+    "box_5": (226, 240), "box_6a": (250, 264), "box_6b": (274, 288),
+    "box_6c": (298, 312), "box_7": (322, 336), "box_8": (346, 360),
+    "box_9a": (370, 384), "box_9b": (394, 408), "box_9c": (418, 432),
+    "box_10": (442, 456), "box_12": (514, 528),
+}
+# Multi-code boxes: one (top, bottom) per code line, in the form's left or right column.
+FORM_2025_CODE_LINES = {
+    "box_11": ("left", [(466, 480), (480, 504)]),
+    "box_13": ("left", [(538, 552), (552, 576)]),
+    "box_14": ("right", [(82, 96), (96, 120)]),
+    "box_15": ("right", [(130, 144), (144, 168)]),
+    "box_17": ("right", [(202, 216), (216, 240), (240, 264)]),
+    "box_18": ("right", [(288, 300), (300, 324), (324, 348)]),
+    "box_19": ("right", [(358, 372), (372, 396)]),
+    "box_20": ("right", [(406, 432), (432, 456), (456, 480), (480, 504)]),
+}
+FORM_2025_CAPITAL_ROWS = {
+    "capital_beginning": (624, 636), "capital_contributions": (636, 648),
+    "capital_net_income": (648, 660), "capital_other": (660, 672),
+    "capital_withdrawals": (672, 684), "capital_ending": (684, 696),
+}
+FORM_2025_ITEM_G_BOXES = {"general": (57.6, 65.6, 338, 346), "limited": (180, 188, 338, 346)}
+
+# Helvetica advance widths (per 1000 em) for the characters values use.
+_HELV_W = dict.fromkeys("0123456789$", 556)
+_HELV_W.update({",": 278, ".": 278, " ": 278, "(": 333, ")": 333, "-": 333})
+_HELV_W.update(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                   [667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833,
+                    722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611]))
+
+
+def _helv_width(text, size):
+    return sum(_HELV_W.get(c, 556) for c in text) * size / 1000.0
+
+
+def _baseline_for(top, bottom, size):
+    # Centre the glyph box vertically in the field, as viewers do for
+    # single-line fields (glyph box runs ~0.79 em above to ~0.21 em below baseline).
+    return (top + bottom) / 2 + 0.29 * size
+
+
+def _text_op(font, size, x, baseline_top, text):
+    return (f"BT /{font} {size:g} Tf 0 g {x:.2f} {FORM_H - baseline_top:.2f} Td "
+            f"({_esc(text)}) Tj ET")
+
+
+def form_2025_ops(values):
+    """Content-stream operators that print `values` into the 2025 form's boxes.
+
+    values keys: any FORM_2025_AMOUNT_BOXES / FORM_2025_CAPITAL_ROWS key -> str;
+    any FORM_2025_CODE_LINES key -> [(code, amount), ...];
+    "item_g" -> "general" | "limited" | None;
+    "text" -> [(x, pdf_baseline_y, size, text), ...] for name/address/ID lines.
+    """
+    size = 10
+    ops = []
+    for key, (top, bottom) in FORM_2025_AMOUNT_BOXES.items():
+        if key in values:
+            text = values[key]
+            x = _P3_LEFT[1] - 2 - _helv_width(text, size)
+            ops.append(_text_op("helv", size, x, _baseline_for(top, bottom, size), text))
+    for key, (column, lines) in FORM_2025_CODE_LINES.items():
+        code_box, amt_box = (_P3_CODE_L, _P3_LEFT) if column == "left" else (_P3_CODE_R, _P3_AMT_R)
+        for (code, amount), (top, bottom) in zip(values.get(key, []), lines):
+            base = _baseline_for(top, bottom, size)
+            if code:
+                cx = (code_box[0] + code_box[1]) / 2 - _helv_width(code, size) / 2
+                ops.append(_text_op("helv", size, cx, base, code))
+            ax = amt_box[1] - 2 - _helv_width(amount, size)
+            ops.append(_text_op("helv", size, ax, base, amount))
+    for key, (top, bottom) in FORM_2025_CAPITAL_ROWS.items():
+        if key in values:
+            text = values[key]
+            x = _CAP[1] - 2 - _helv_width(text, size)
+            ops.append(_text_op("helv", size, x, _baseline_for(top, bottom, size), text))
+    if values.get("item_g"):
+        x0, x1, top, bottom = FORM_2025_ITEM_G_BOXES[values["item_g"]]
+        # ZapfDingbats "4" is the check mark viewers print in a ticked box.
+        ops.append(f"BT /ZaDb 7 Tf 0 g {x0 + 1:.2f} {FORM_H - bottom + 1.5:.2f} Td (4) Tj ET")
+    for x, y, tsize, text in values.get("text", []):
+        ops.append(f"BT /helv {tsize:g} Tf 0 g {x:g} {y:g} Td ({_esc(text)}) Tj ET")
+    return "\n".join(ops)
+
+
+def _obj_body(data, num):
+    m = re.search(rb"(?:^|[\r\n])%d 0 obj\s*(.*?)endobj" % num, data, re.S)
+    assert m, f"object {num} not found"
+    return m.group(1).strip()
+
+
+def build_flattened_2025_form(form_bytes, values):
+    """Incremental update on the IRS form: values printed in, fields removed."""
+    trailer = form_bytes[form_bytes.rindex(b"trailer"):]
+    size = int(re.search(rb"/Size (\d+)", trailer).group(1))
+    root = int(re.search(rb"/Root (\d+) 0 R", trailer).group(1))
+    info = re.search(rb"/Info (\d+) 0 R", trailer).group(1).decode()
+    ids = re.search(rb"/ID\s*\[(.*?)\]", trailer).group(1).decode()
+    prev = int(re.search(rb"startxref\s+(\d+)", form_bytes[-64:]).group(1))
+
+    catalog = _obj_body(form_bytes, root)
+    pages_num = int(re.search(rb"/Pages (\d+) 0 R", catalog).group(1))
+    page_num = int(re.search(rb"/Kids\s*\[(\d+) 0 R\]", _obj_body(form_bytes, pages_num)).group(1))
+    page = _obj_body(form_bytes, page_num)
+
+    # Keep the form's own drawing (the q ... Q wrapped streams); drop the old
+    # test overlay that followed it, and every form field.
+    contents = re.search(rb"/Contents\s*\[([^\]]*)\]", page).group(1).split(b" R")
+    refs = [c.strip() + b" R" for c in contents if c.strip()]
+    q_end = next(i for i, r in enumerate(refs)
+                 if _stream_text(form_bytes, int(r.split()[0])) == b"Q")
+    content_num, zadb_num = size, size + 1
+    new_contents = b" ".join(refs[:q_end + 1] + [b"%d 0 R" % content_num])
+    new_page = re.sub(rb"/Contents\s*\[[^\]]*\]", b"/Contents[" + new_contents + b"]", page)
+    new_page = re.sub(rb"/Annots \d+ 0 R", b"", new_page)
+    new_page = new_page.replace(b"/Font<<", b"/Font<</ZaDb %d 0 R" % zadb_num, 1)
+    new_catalog = re.sub(rb"/AcroForm \d+ 0 R|/Perms \d+ 0 R", b"", catalog)
+
+    stream = form_2025_ops(values).encode("latin-1")
+    new_objects = {
+        root: new_catalog,
+        page_num: new_page,
+        content_num: b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        zadb_num: b"<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>",
+    }
+    out = bytearray(form_bytes if form_bytes.endswith(b"\n") else form_bytes + b"\n")
+    offsets = {}
+    for num in sorted(new_objects):
+        offsets[num] = len(out)
+        out += b"%d 0 obj\n" % num + new_objects[num] + b"\nendobj\n"
+    xref_pos = len(out)
+    out += b"xref\n"
+    for num in sorted(offsets):
+        out += b"%d 1\n%010d 00000 n \n" % (num, offsets[num])
+    out += (f"trailer\n<< /Size {size + 2} /Root {root} 0 R /Info {info} 0 R "
+            f"/ID [{ids}] /Prev {prev} >>\nstartxref\n{xref_pos}\n%%EOF\n").encode()
+    return bytes(out)
+
+
+def _stream_text(data, num):
+    body = _obj_body(data, num)
+    if b"stream" not in body or b"/Filter" in body.split(b"stream")[0]:
+        return None
+    return body.split(b"stream", 1)[1].rsplit(b"endstream", 1)[0].strip()
+
+
+# Synthetic demo K-1 on the 2025 IRS form. Every value sits in its own box.
+# Box 1 and Box 14 code A share 31,950 on purpose (both must be kept), and the
+# capital account adds up: 20,000 + 5,000 + 31,950 + 0 - 7,500 = 49,450.
+K1_2025_DEMO = {
+    "item_g": "general",
+    "box_1": "31,950",
+    "box_2": "2,500",
+    "box_5": "250",
+    "box_14": [("A", "31,950")],
+    "box_19": [("A", "7,500")],
+    "box_20": [("Z", "12,000")],
+    "capital_beginning": "20,000",
+    "capital_contributions": "5,000",
+    "capital_net_income": "31,950",
+    "capital_other": "0",
+    "capital_withdrawals": "7,500",
+    "capital_ending": "49,450",
+    "text": [
+        (250, 625, 8, "00-2025001"),
+        (70, 587, 8, "Test Partnership Demo LLC"),
+        (70, 574, 8, "00 Example St, Faketown, ZZ 00000"),
+        (70, 506, 8, "000-55-2025"),
+        (70, 475, 8, "Test Partner Demo"),
+        (70, 460, 8, "00 Sample Ave, Faketown, ZZ 00000"),
+        (185, 386, 8, "Individual"),
+        (355, 82, 10, "TEST DATA - NOT FOR FILING"),
+    ],
+}
+
+
+def build_k1_2025_demo(form_dir=None):
+    form_dir = form_dir or os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(form_dir, IRS_2025_FORM), "rb") as f:
+        return build_flattened_2025_form(f.read(), K1_2025_DEMO)
+
+
 def generate_all(out_dir=None):
     out_dir = out_dir or os.path.dirname(os.path.abspath(__file__))
     fixtures = {
@@ -365,6 +571,7 @@ def generate_all(out_dir=None):
         k1_page_2025_item_g(ITEM_G_PARTNERS["item_g_2025_limited_widget.pdf"]),
         widget_states=("Off", "On"),
     )
+    fixtures["k1_2025_demo.pdf"] = build_k1_2025_demo()
     for name, data in fixtures.items():
         with open(os.path.join(out_dir, name), "wb") as f:
             f.write(data)

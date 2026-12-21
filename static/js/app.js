@@ -122,8 +122,13 @@ function getFieldValue(result, key) {
   }
   const fv = result.fields[key];
   if (!fv) return { value: '—', confidence: 'not_found' };
+  // A value corrected by hand is no longer flagged: no amber, no low label.
+  if (!Array.isArray(fv) && fv.corrected) {
+    return { value: fv.value || '—', confidence: 'corrected' };
+  }
   if (Array.isArray(fv)) {
     const confidence = fv.length === 0 ? 'high'
+      : fv.every(mc => mc.corrected) ? 'corrected'
       : fv.some(mc => mc.confidence === 'low') ? 'low'
       : fv.some(mc => mc.confidence === 'not_calibrated') ? 'not_calibrated' : 'high';
     return { value: fv.map(mc => `${mc.code}=${mc.value}`).join('; ') || '—', confidence };
@@ -137,6 +142,7 @@ const CONFIDENCE_TITLES = {
   not_calibrated: 'Not calibrated: no calibration file, value not position-checked',
   low: 'Low confidence: check against the PDF',
   not_found: 'Not found on the PDF',
+  corrected: 'Corrected by hand',
 };
 
 function renderCalibrationBanner() {

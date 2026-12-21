@@ -305,7 +305,7 @@ At the top of the screen, checkboxes let you show or hide specific fields. By de
 **"Check these by hand" list:** Below the table, an amber box lists anything the tool wants you to look at, with the partner's name. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or the boxes can't be read, the Partner Type cell is left empty and amber and the list tells you to check Item G on the PDF. The tool never guesses this value. Type the correct value into the cell.
 
 **Correcting a value:**
-Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved.
+Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved. Correcting a flagged value (for example Partner Type after an Item G warning) also clears its amber color and removes its line from the "Check these by hand" list and the Excel Warnings sheet.
 
 ⚠️ **Important:** Edits made here are saved for the current session only. If you start over or close the browser, they are lost. Make your corrections before clicking Export.
 

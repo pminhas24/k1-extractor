@@ -9,7 +9,7 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 88/88 passing (2026-07-20)
+- **Last full `pytest` result:** 158/158 passing (2026-12-21)
 - **Last verifier verdict:** PASS on the zero-value bugfix, 2026-07-20.
 - **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
@@ -103,6 +103,23 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   truthy in both Python and JS, so these don't need `is not None`/`!== null` guards.
   Only fix a truthy check here if a value is ever stored as an actual int/float 0
   instead of the string `"0"`.
+
+- 2026-12-21: Part III on the real 2025 form: amounts sit in field boxes ~11pt BELOW
+  their labels, in two columns. Amount fields now use `field_extractor.place_amounts`:
+  each amount word goes to one label (same line to its left, else nearest label above
+  within 20pt) inside its column (`column_right_limits`: next label or box-number token
+  to the right). Two amounts for one box -> blank, "low", warning. The adjacent-box
+  dedup pass was removed (one owner per word makes it unnecessary, and it dropped real
+  equal amounts such as Box 1 = Box 14). Multi-code sections are column-bounded and warn
+  on amounts with no code. `find_field_label` prefers a label printed after its box
+  number ("Credits" also appears in the Part III title). /edit clears the corrected
+  field's own warnings. The fixture rule above about amounts needing to be unique per
+  partner no longer applies.
+- 2026-12-21: `tests/pdfs/k1_2025_demo.pdf` is an incremental update on top of the IRS
+  form in test_k1_partner3.pdf (that file is read, never changed), built by
+  `generate_fixtures.build_flattened_2025_form`: form content kept, old overlay, fields
+  and AcroForm dropped, values printed in the form's own field boxes. Tests also build
+  tmp PDFs with the same function for other value sets.
 
 ## Lessons
 

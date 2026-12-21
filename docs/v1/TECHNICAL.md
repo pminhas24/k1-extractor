@@ -129,25 +129,23 @@ Pass 3 is the core extraction logic. It processes the concatenated word list fro
 
 Converts both the target label and the word list to lowercase, normalizes Unicode apostrophes/quotes to ASCII (IRS PDFs use curly quotes in labels like "Partner's"), then performs a sliding-window token match: if `label` is N tokens, it looks for any consecutive N words in the page that match exactly. Returns a bounding box dict `{x0, top, x1, bottom, doctop}` for the matched span, or `None` if not found.
 
-**`find_value_right(words, label_bbox)`** — two-pass search
+**Amount fields — `place_amounts()` with column limits**
 
-Most K-1 fields have their value to the right of the label (e.g., Box 1, Box 5). However, the IRS form layout renders the value in a form field cell that sits a few points below the printed label text. This two-pass design handles both form-field values and inline text answers:
+On the 2025 IRS form each amount is printed in a field box just **below** its label (about 11 pt lower), and Part III has two columns side by side. Every amount word is given to exactly one label:
 
-- **Pass 1 (form-field amounts):** Finds words to the right of `label_bbox.x0` whose vertical center is between 0.5 and 10.0 points from the label center. Must match `_AMOUNT_RE` and not match `_BOX_NUM_RE`. The 0.5 lower bound excludes the label words themselves (which have y_diff ≈ 0). The 10.0 upper bound keeps us below the ~11–18 pt distance to the next box's value row. Sorted by proximity so the closest value wins. Returns immediately if any candidate found.
-- **Pass 2 (same-line):** Finds words strictly to the right of `label_bbox.x1` within ±12pt vertical tolerance. For amount fields only dollar-amount-shaped words qualify and the leftmost wins. For text fields (EINs, entity type, names) the words on the nearest row are joined left to right, excluding bare box-number tokens and words that belong to other fields' labels.
+1. **Column:** only labels whose column holds the word count. A label's column runs from its left edge to the next column start on its right: another label's left edge, or a box-number token printed before a label (the "14" before "Self-employment earnings (loss)"). `column_right_limits()` computes this.
+2. **Owner:** the label on the same line to the word's left (centres within 4 pt), or else the nearest label above it whose centre is 4–20 pt higher.
+3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Amount words that fit no label are left unplaced.
 
-**`_AMOUNT_RE` pattern:**
-```
-^\(\d[\d,]*\)$        # parenthesized negative: (45,230)
-|^-?\d{1,3}(,\d{3})+$ # comma-separated: 45,230 or -45,230
-|^0$                   # exact zero
-```
+Label words ("179" in "Section 179 deduction"), box numbers 1–23 and check marks are never amounts. Since each word has one owner, the old "same amount in adjacent boxes" dedup pass is gone, so Box 1 and Box 14 can share an amount.
 
-Critically, this requires thousand-separator commas for numbers ≥ 1,000. This rejects bare section-number strings like `"179"`, `"1250"`, `"1231"` that appear in IRS label text on adjacent rows, which was a real source of false positives before this pattern was tightened.
+`AMOUNT_RE` accepts what forms print: `250`, `12000`, `1,234`, `1,234.56`, `(1,234)`, `-250`, `$1,234`, `0`. Parentheses must balance.
 
-**`_BOX_NUM_RE` pattern:** `^(?:[1-9]|1[0-9]|20)[a-c]?$` — matches tokens like `"1"`, `"9a"`, `"14"`. These are the IRS box-number references that appear in the right-column label area and must never be returned as values. It deliberately does not match `"0"`, so a real zero-dollar value is never mistaken for a box number.
+When a label's text appears more than once (on the 2025 form "Credits" is also in the Part III title), `find_field_label()` prefers the occurrence printed right after a box number.
 
-**Dollar-amount validation in orchestrator:** After `find_value_right` returns a raw value, the orchestrator applies `_DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')` to numeric (non-identity) fields. Values that don't match are set to `not_found`. This is a second filter that catches label fragments that slip through `_AMOUNT_RE`.
+**`find_value_right(words, label_bbox)`** — text fields
+
+Text fields (EINs, entity type, names) use the same-line search: words strictly to the right of `label_bbox.x1` on the nearest row, joined left to right, excluding bare box-number tokens and words that belong to other fields' labels. (Its older amount mode is kept for compatibility but no longer used by the orchestrator.)
 
 **`find_value_below(words, label_bbox)`**
 
@@ -155,7 +153,7 @@ Used for fields where the value appears below the label: `partnership_name`, `pa
 
 **`extract_multi_code_pairs(section_words)`**
 
-Boxes 11, 13, 14, 15, 17, 18, 19 and 20 contain multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts, which the orchestrator wraps into `MultiCodeField` objects. Each section is bounded from its own label down to the next label found anywhere on the page, so one box's codes never leak into the next box.
+Boxes 11, 13, 14, 15, 17, 18, 19 and 20 contain multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts, which the orchestrator wraps into `MultiCodeField` objects. Each section is bounded to its own column (from 30 pt left of its label, where the code box sits, to the next column) and from its label down to the next label or box number in that column, so codes never leak into the next box or across Part III's columns. `extract_multi_code_section()` also returns amounts found on a line with no code letter; the orchestrator never guesses a code for them and warns instead, naming the amount.
 
 **Item G — partner type on the 2025 form (`read_item_g`, `checkboxes.py`)**
 
@@ -169,10 +167,6 @@ On the 2025 K-1 the general/limited partner question is Item G, answered with tw
 | No boxes or marks found | Empty value, confidence `low`, warning "could not be read reliably" |
 
 It never guesses. A plain `X` character only counts as a mark when it sits inside a box, so letters in nearby words can't tick a box. When the page has no Item G row (older layouts), `partner_type` falls back to the old `"H General partner or LLC"` text label kept in `legacy_labels`.
-
-**Deduplication pass (orchestrator):**
-
-After all fields are extracted, the orchestrator runs a dedup check over consecutive numeric fields. If two adjacent fields (by FIELD_MAP order) have the same non-empty dollar value, the one whose label appears lower on the page (higher y-coordinate) is likely a bleed-through from the row above it. That field is cleared to `not_found` and any `low_confidence` warning for it is removed. This handles a real IRS K-1 rendering artifact where value text from one box visually overlaps with the adjacent box's extraction zone.
 
 #### Pass 4 — Coordinate Validation (`extractor/coordinate_validator.py`)
 
@@ -190,7 +184,10 @@ After all fields are extracted, the orchestrator runs a dedup check over consecu
 - `not_found` fields → stored in `FieldValue.confidence`; only the identity fields (partnership/partner name and EIN, partner type, entity type) also add `"not_found: {field_key} (expected on every K-1)"`
 - `low_confidence` fields → added as `"low_confidence: {field_key}"` to `warnings` list (only when bounds exist and value was extracted)
 - Item G that can't be decided → `"partner_type: Item G ..."` with a plain-language instruction
-- `deduplicated` fields → silently cleared, removed from warnings list
+- A box with more than one amount → `"{field_key}: found more than one amount ..."`
+- A multi-code amount with no code letter → `"{field_key}: found 31,950 with no code letter ..."`
+
+Correcting a field by hand (`/edit`) removes that field's own warnings.
 
 Warnings are listed in the app under the preview table ("Check these by hand") and on the Excel Warnings sheet.
 
@@ -296,7 +293,7 @@ Wide analytical view: one row per partner, one column per field.
 
 One row per partner. Columns: Partner Name, Partner EIN, Partnership Name, Tax Year, Warnings, Errors.
 
-**Warning count:** `len(result.warnings)` — counts only `low_confidence` entries (not `not_found`, not `deduplicated`, as of current implementation).
+**Warning count:** `len(result.warnings)` — counts every warning on the result.
 
 **Row fill:** Same green/amber/red logic as Analysis.
 
@@ -354,7 +351,7 @@ _RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
 
 **Multi-code continuation pages:** The multi-code extractor uses `doctop` (document-level y-coordinate) to slice words below the "Other information" label. This works correctly for multi-page PDFs. If the Box 20 section wraps across multiple continuation pages, all codes should still be found.
 
-**`_AMOUNT_RE` strictness:** Values like `$45230` (no commas) are rejected as not-matching. This is intentional to block section-number false positives, but some vendors may format values without thousand-separator commas.
+**Whole-dollar amounts from 1 to 23** with no comma can't be told apart from box numbers, so they are not read as amounts.
 
 **Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on page 1. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
 

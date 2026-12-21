@@ -140,6 +140,12 @@ def test_real_world_layout_fixture_no_label_bleed():
         information") sitting on the same visual row.
     Box 12 (Sec. 179 deduction) is intentionally blank on this fixture and
     must never pick up a neighbouring box's bare label number ("21").
+
+    Box 1: this file prints 31,950 at x 565-588 on Box 14's row, past the right
+    edge of the Box 14 amount field (468-574). Box 1's own field is at x 331-446
+    in the left column. The old expectation (Box 1 = 31,950) only held because
+    amounts had no column limit. Now Box 1 is blank and Box 14 warns that it
+    holds an amount with no code, naming 31,950 so it can be found on the PDF.
     """
     path = os.path.join(PDF_DIR, "test_k1_partner3.pdf")
     assert os.path.exists(path), "fixture missing: tests/pdfs/test_k1_partner3.pdf"
@@ -154,7 +160,12 @@ def test_real_world_layout_fixture_no_label_bleed():
 
     assert result.fields["entity_type"].value == "Single-member LLC"
 
-    assert result.fields["box_1"].value == "31,950"
+    assert result.fields["box_1"].value == ""
+    assert result.fields["box_1"].confidence == "not_found"
+    assert result.fields["box_14"] == []
+    box14 = [w for w in result.warnings if w.startswith("box_14:")]
+    assert len(box14) == 1
+    assert "31,950" in box14[0] and "no code" in box14[0]
 
     fv = result.fields["box_12"]
     assert fv.value == ""

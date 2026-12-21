@@ -253,6 +253,16 @@ def edit():
         fv["value"] = new_value
         fv["corrected"] = True
 
+    # A value corrected by hand has been checked by a person, so its own
+    # warnings (Item G unreadable, low confidence, more than one amount, ...)
+    # no longer apply. Other fields' warnings stay.
+    result["warnings"] = [
+        w for w in result.get("warnings", [])
+        if not (w.startswith(f"{field_key}:")
+                or w == f"low_confidence: {field_key}"
+                or w.startswith(f"not_found: {field_key} "))
+    ]
+
     return jsonify({"ok": True})
 
 

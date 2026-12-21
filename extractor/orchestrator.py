@@ -11,14 +11,17 @@ from extractor.field_extractor import (
     read_item_g,
     find_value_right,
     find_value_below,
-    extract_multi_code_pairs,
+    extract_multi_code_section,
+    column_right_limits,
+    place_amounts,
+    box_number_tokens,
+    MARK_TEXTS,
 )
 from extractor.coordinate_validator import load_bounds, validate_coordinate
 
-# Valid dollar-amount pattern (user-specified).  Applied to every numeric field after
-# extraction so that non-amount strings that slip through Pass 2 ("K-3", "K1", etc.)
-# are treated as empty rather than surfaced as values.
-_DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')
+# Multi-code columns: codes are printed in a narrow box just LEFT of the box's
+# label text on the 2025 form (e.g. code "Z" at x~454, "Other information" at 471).
+_CODE_COLUMN_LEFT = 30.0
 
 # Fields whose values are identifiers or free text — dollar validation is skipped for these.
 _NON_AMOUNT_FIELDS = frozenset({
@@ -67,7 +70,6 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     """
     fields = {}
     warnings = []
-    label_y_map: dict = {}   # field_key -> label mid-y; used for dedup after the main loop
 
     # Locate every field's label position first. Multi-code sections need to know
     # where the NEXT field's label sits (in any order) so codes never bleed past it.
@@ -88,12 +90,19 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         field_key: {id(w) for w in bbox["words"]}
         for field_key, bbox in label_bboxes.items() if bbox is not None
     }
-    # doctop (document-level y) is used, not page-local `top`, so multi-page PDFs are
-    # handled correctly — `top` resets to ~0 on each page.
-    all_label_doctops = sorted(
-        bbox.get("doctop", bbox["bottom"])
-        for bbox in label_bboxes.values() if bbox is not None
-    )
+    all_label_word_ids = {wid for ids in label_word_ids_by_field.values() for wid in ids}
+    found_labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
+    # Where the next column starts to the right of each label (Part III has two).
+    right_limits = column_right_limits(all_words, found_labels)
+    box_numbers = box_number_tokens(all_words)
+    structural_ids = all_label_word_ids | {id(w) for w in box_numbers}
+    # Every amount word goes to exactly one label: same line to its left, else the
+    # nearest label just above it, within its own column. Labels' own words
+    # ("179", "1250") and check marks are never amounts.
+    mark_ids = {id(w) for w in all_words if w.get("text", "").strip() in MARK_TEXTS}
+    placed = place_amounts(all_words, found_labels,
+                           exclude_word_ids=all_label_word_ids | mark_ids,
+                           limits=right_limits)
 
     for field_key, field_def in FIELD_MAP.items():
         direction = field_def["search_direction"]
@@ -104,7 +113,6 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
-        label_y_map[field_key] = (label_bbox["top"] + label_bbox["bottom"]) / 2
 
         if field_key == "partner_type" and item_g is not None:
             if item_g["status"] == "checked":
@@ -118,24 +126,64 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             continue
 
         if is_multi:
-            # Bound the section to [this label, next label found anywhere on the
-            # page) so one box's codes never leak into the following box.
-            label_doctop = label_bbox.get("doctop", label_bbox["bottom"])
-            later_doctops = [d for d in all_label_doctops if d > label_doctop]
-            section_end = min(later_doctops) if later_doctops else float("inf")
+            # Bound the section to this box's own column, from its label down to
+            # the next label in the same column, so codes never leak into the
+            # next box or across into the other Part III column. doctop (document
+            # y) is used so multi-page groups work.
+            label_doctop = label_bbox.get("doctop", label_bbox["top"])
+            col_left = label_bbox["x0"] - _CODE_COLUMN_LEFT
+            col_right = right_limits.get(field_key, float("inf"))
+            # The next box below in this column starts at its label, or at its
+            # printed box number (boxes such as 21 have no field of their own).
+            later = [
+                bb.get("doctop", bb["top"]) for k, bb in found_labels.items()
+                if k != field_key and col_left <= bb["x0"] < col_right
+                and bb.get("doctop", bb["top"]) > label_doctop
+            ] + [
+                w.get("doctop", w["top"]) - 1 for w in box_numbers
+                if col_left <= w["x0"] < col_right
+                and w.get("doctop", w["top"]) > label_doctop + 3
+            ]
+            section_end = min(later) if later else float("inf")
             section_words = [
                 w for w in all_words
                 if label_doctop < w.get("doctop", w["top"]) < section_end
+                and w["x0"] >= col_left and w["x1"] <= col_right + 1
+                and id(w) not in structural_ids
             ]
-            codes = extract_multi_code_pairs(section_words)
+            codes, orphans = extract_multi_code_section(section_words)
             fields[field_key] = [
-                MultiCodeField(code=c["code"], value=c["value"], confidence="high")
+                MultiCodeField(code=c["code"], value=c["value"],
+                               confidence=_confidence(field_key, label_bbox, bounds, warnings))
                 for c in codes
             ]
+            if orphans:
+                warnings.append(
+                    f"{field_key}: found {', '.join(orphans)} with no code letter. "
+                    f"Check the PDF and add the code by hand."
+                )
+            continue
+
+        if field_key not in _NON_AMOUNT_FIELDS:
+            # Amount field: use the amount words placed under this label.
+            values = list(dict.fromkeys(w["text"] for w in placed.get(field_key, [])))
+            if not values:
+                fields[field_key] = FieldValue(value="", confidence="not_found")
+            elif len(values) == 1:
+                fields[field_key] = FieldValue(
+                    value=values[0],
+                    confidence=_confidence(field_key, label_bbox, bounds, warnings),
+                )
+            else:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found more than one amount for this box "
+                    f"({', '.join(values)}). Check the PDF and enter the right one by hand."
+                )
             continue
 
         if direction == "right":
-            value_type = "text" if field_key in _NON_AMOUNT_FIELDS else "amount"
+            value_type = "text"
             other_label_word_ids = {
                 wid for k, ids in label_word_ids_by_field.items() if k != field_key
                 for wid in ids
@@ -151,42 +199,9 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
-        # Reject values that don't look like dollar amounts for numeric fields.
-        # This catches label fragments ("K-3", "K1") that slip through Pass 2.
-        if field_key not in _NON_AMOUNT_FIELDS and not _DOLLAR_VALUE_RE.match(raw_value):
-            fields[field_key] = FieldValue(value="", confidence="not_found")
-            continue
-
         confidence = _confidence(field_key, label_bbox, bounds, warnings)
 
         fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
-
-    # Deduplication pass: when the same dollar amount appears in two consecutive
-    # numeric fields, the earlier field (higher on the page) is the true owner;
-    # the later field received a bleed-through value and should be cleared.
-    ordered_keys = list(FIELD_MAP.keys())
-    for i in range(len(ordered_keys) - 1):
-        k1, k2 = ordered_keys[i], ordered_keys[i + 1]
-        if k1 in _NON_AMOUNT_FIELDS or k2 in _NON_AMOUNT_FIELDS:
-            continue
-        fv1, fv2 = fields.get(k1), fields.get(k2)
-        # "0" is excluded from dedup: it's an extremely common legitimate value
-        # across many unrelated boxes, unlike a specific nonzero dollar amount
-        # repeating by coincidence, which is what this pass exists to catch.
-        if not (isinstance(fv1, FieldValue) and fv1.value
-                and isinstance(fv2, FieldValue) and fv2.value
-                and fv1.value == fv2.value
-                and fv1.value != "0"):
-            continue
-        if k1 not in label_y_map or k2 not in label_y_map:
-            continue
-        # Whichever field has the HIGHER (smaller y value) label is the true owner.
-        if label_y_map[k1] <= label_y_map[k2]:
-            fields[k2] = FieldValue(value="", confidence="not_found")
-            warnings[:] = [w for w in warnings if w != f"low_confidence: {k2}"]
-        else:
-            fields[k1] = FieldValue(value="", confidence="not_found")
-            warnings[:] = [w for w in warnings if w != f"low_confidence: {k1}"]
 
     # Identity fields should never come back not_found on a real K-1; flag it
     # rather than letting it look identical to a legitimately-blank box amount.
