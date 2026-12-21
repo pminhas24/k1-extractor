@@ -36,6 +36,9 @@ htmlcov/
 *.xlsx
 *.xls
 
+# Packaged copies of the source (the built exe comes from CI artifacts instead)
+*.zip
+
 # Calibration files — these are derived from potentially real client PDFs
 # and should be generated locally, not committed
 config/bounds_*.json
