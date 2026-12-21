@@ -93,6 +93,7 @@ def _result_to_dict(result) -> dict:
         "fields": fields,
         "warnings": result.warnings,
         "errors": result.errors,
+        "calibrated": getattr(result, "calibrated", True),
     }
 
 
@@ -124,6 +125,7 @@ def _dict_to_result(d: dict):
         fields=fields,
         warnings=d["warnings"],
         errors=d["errors"],
+        calibrated=d.get("calibrated", True),
     )
 
 

@@ -195,6 +195,17 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds) -> Extr
     )
 
 
+def _mark_uncalibrated(result: ExtractionResult) -> None:
+    """Without a calibration file no value was position-checked, so a found
+    value is labelled "not_calibrated" instead of claiming "high" confidence.
+    not_found and low stay as they are."""
+    for fv in result.fields.values():
+        items = fv if isinstance(fv, list) else [fv]
+        for item in items:
+            if isinstance(item, (FieldValue, MultiCodeField)) and item.confidence == "high":
+                item.confidence = "not_calibrated"
+
+
 def _error_result(pdf_path: str, message: str, vendor: str = "unknown",
                   tax_year: str = "unknown") -> ExtractionResult:
     return ExtractionResult(
@@ -237,6 +248,10 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 except Exception as exc:  # one bad partner must not drop the others
                     results.append(_error_result(pdf_path, str(exc),
                                                  vendor=vendor, tax_year=tax_year))
+
+            if bounds is None:
+                for result in results:
+                    _mark_uncalibrated(result)
             return results
 
     except Exception as exc:

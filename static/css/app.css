@@ -94,4 +94,12 @@ th, td { border: 1px solid #e5e7eb; padding: 6px 10px; white-space: nowrap; }
 th { background: #f9fafb; font-weight: 600; }
 td.amber { background: #fef3c7; }
 td.not-found { color: #aaa; border-style: dashed; }
+#calibration-banner {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: #eef2ff;
+  border: 1px solid #6366f1;
+  border-radius: 6px;
+  color: #3730a3;
+}
 td[contenteditable="true"]:focus { outline: 2px solid #2563eb; background: #eff6ff; }

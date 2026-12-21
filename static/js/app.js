@@ -123,14 +123,31 @@ function getFieldValue(result, key) {
   const fv = result.fields[key];
   if (!fv) return { value: '—', confidence: 'not_found' };
   if (Array.isArray(fv)) {
-    return { value: fv.map(mc => `${mc.code}=${mc.value}`).join('; ') || '—', confidence: 'high' };
+    const confidence = fv.length === 0 ? 'high'
+      : fv.some(mc => mc.confidence === 'low') ? 'low'
+      : fv.some(mc => mc.confidence === 'not_calibrated') ? 'not_calibrated' : 'high';
+    return { value: fv.map(mc => `${mc.code}=${mc.value}`).join('; ') || '—', confidence };
   }
   return { value: fv.value || '—', confidence: fv.confidence };
+}
+
+// Without a calibration file nothing was position-checked: the server labels
+// values "not_calibrated", and the banner says so in plain words.
+const CONFIDENCE_TITLES = {
+  not_calibrated: 'Not calibrated: no calibration file, value not position-checked',
+  low: 'Low confidence: check against the PDF',
+  not_found: 'Not found on the PDF',
+};
+
+function renderCalibrationBanner() {
+  const banner = document.getElementById('calibration-banner');
+  if (banner) banner.hidden = !previewData.some(r => r.calibrated === false);
 }
 
 async function renderPreview() {
   const resp = await fetch('/preview');
   previewData = await resp.json();
+  renderCalibrationBanner();
 
   const visibleFields = DISPLAY_FIELDS.filter(f => {
     const cb = document.querySelector(`.col-toggle[data-col="${f.key}"]`);
@@ -148,7 +165,8 @@ async function renderPreview() {
       const cls = confidence === 'not_found' ? 'not-found' : confidence === 'low' ? 'amber' : '';
       const editable = !['partner_name','partnership_name','tax_year'].includes(f.key)
         ? 'contenteditable="true"' : '';
-      html += `<td class="${cls}" ${editable} data-rid="${rIdx}" data-key="${f.key}">${value}</td>`;
+      const title = CONFIDENCE_TITLES[confidence] ? `title="${CONFIDENCE_TITLES[confidence]}"` : '';
+      html += `<td class="${cls}" ${editable} ${title} data-rid="${rIdx}" data-key="${f.key}">${value}</td>`;
     });
     html += '</tr>';
   });
