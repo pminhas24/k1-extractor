@@ -9,8 +9,10 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 158/158 passing (2026-12-21)
-- **Last verifier verdict:** PASS on the zero-value bugfix, 2026-07-20.
+- **Last full `pytest` result:** 228/228 passing (2026-12-21). Run it from a folder
+  outside the repo if `config/bounds_2024.json` exists locally (see Facts).
+- **Last verifier verdict:** PASS on the six PR #6 fixes, 2026-12-21 (the first run
+  failed fixes 1 and 4; corrected in `9ef011b` and `d804867`).
 - **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
 - **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
@@ -120,6 +122,22 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   `generate_fixtures.build_flattened_2025_form`: form content kept, old overlay, fields
   and AcroForm dropped, values printed in the form's own field boxes. Tests also build
   tmp PDFs with the same function for other value sets.
+- 2026-12-21: Only `box_*` labels and the box number just left of each start a column
+  (`column_right_limits`). Item K1 has Beginning and Ending columns; a Beginning amount
+  leaves the liability blank with a warning.
+- 2026-12-21: `extractor/form_fields.py` turns typed form-field values into words with
+  `form_field`/`form_line`/`form_rect` keys. They are never labels or box numbers, and
+  their column goes by the middle of the field box. Test PDFs come from
+  `generate_fixtures.build_fillable_2025_form`.
+- 2026-12-21: Excel amounts are numeric cells, so tests compare with `45230`, not
+  `"45,230"`. All rows go through `_append`, which keeps `=...` as text.
+- 2026-12-21: A local, git-ignored `config/bounds_2024.json` makes 6 e2e tests fail
+  (`calibrated is False`) when pytest runs from the repo root. CI has no such file.
+- 2026-12-21: `tests/js_app.py` runs the real `app.js` under Node when Node is
+  installed; otherwise those tests skip.
+- 2026-12-21: Known gaps, not fixed: printed amounts of 1-23 look like box numbers and
+  are dropped; a blank SSN or name can pick up nearby label text; long printed names
+  are cut off; clearing a multi-code cell turns it green although nothing is saved.
 
 ## Lessons
 
