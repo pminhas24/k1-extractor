@@ -6,19 +6,29 @@ from extractor.field_map import FIELD_MAP
 from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import group_pages
 from extractor.checkboxes import collect_checkboxes
+from extractor.form_fields import collect_form_words, has_form
 from extractor.field_extractor import (
     find_field_label,
     read_item_g,
     find_value_right,
     find_value_below,
-    extract_multi_code_pairs,
+    find_form_value_under,
+    form_line_amount,
+    in_column,
+    unread_form_lines,
+    extract_multi_code_section,
+    column_right_limits,
+    place_amounts,
+    box_number_tokens,
+    beginning_column_words,
+    unclaimed_form_amounts,
+    MARK_TEXTS,
 )
 from extractor.coordinate_validator import load_bounds, validate_coordinate
 
-# Valid dollar-amount pattern (user-specified).  Applied to every numeric field after
-# extraction so that non-amount strings that slip through Pass 2 ("K-3", "K1", etc.)
-# are treated as empty rather than surfaced as values.
-_DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')
+# Multi-code columns: codes are printed in a narrow box just LEFT of the box's
+# label text on the 2025 form (e.g. code "Z" at x~454, "Other information" at 471).
+_CODE_COLUMN_LEFT = 30.0
 
 # Fields whose values are identifiers or free text — dollar validation is skipped for these.
 _NON_AMOUNT_FIELDS = frozenset({
@@ -46,6 +56,27 @@ _ITEM_G_WARNINGS = {
 }
 
 
+def _form_warning(problem: str) -> str:
+    return (f"form_fields: {problem}, so typed values may be missing. Print the PDF to a "
+            f"new PDF (this flattens the form) and upload that, or check every value by hand.")
+
+
+def _placed_amounts(words: list) -> tuple:
+    """(distinct amounts, typed texts that aren't an amount) for one box's words."""
+    lines = {}
+    for w in words:
+        lines.setdefault(w.get("form_line", id(w)), []).append(w)
+    amounts, unread = [], []
+    for line in lines.values():
+        texts = [w["text"] for w in line]
+        amount = form_line_amount(texts) if "form_field" in line[0] else texts[0]
+        if amount:
+            amounts.append(amount)
+        else:
+            unread.append(" ".join(texts))
+    return list(dict.fromkeys(amounts)), unread
+
+
 def _confidence(field_key: str, label_bbox: dict, bounds: dict | None, warnings: list) -> str:
     # Coordinate validation: only when a calibration file exists.
     # Without calibration, skip validation and treat all values as high confidence.
@@ -67,17 +98,18 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     """
     fields = {}
     warnings = []
-    label_y_map: dict = {}   # field_key -> label mid-y; used for dedup after the main loop
+    # Labels and box numbers are printed on the page, never typed into a field.
+    printed_words = [w for w in all_words if "form_field" not in w]
 
     # Locate every field's label position first. Multi-code sections need to know
     # where the NEXT field's label sits (in any order) so codes never bleed past it.
     label_bboxes = {
-        field_key: find_field_label(all_words, field_def)
+        field_key: find_field_label(printed_words, field_def)
         for field_key, field_def in FIELD_MAP.items()
     }
     # 2025 Item G: checkboxes instead of text. None means no Item G row on this
     # page group, so partner_type falls back to the legacy Item H text label.
-    item_g = read_item_g(all_words, checkboxes)
+    item_g = read_item_g(printed_words, checkboxes)
     if item_g is not None:
         label_bboxes["partner_type"] = item_g["label_bbox"]
     # All words that make up ANY field's label, keyed by owning field, so a
@@ -88,13 +120,21 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         field_key: {id(w) for w in bbox["words"]}
         for field_key, bbox in label_bboxes.items() if bbox is not None
     }
-    # doctop (document-level y) is used, not page-local `top`, so multi-page PDFs are
-    # handled correctly — `top` resets to ~0 on each page.
-    all_label_doctops = sorted(
-        bbox.get("doctop", bbox["bottom"])
-        for bbox in label_bboxes.values() if bbox is not None
-    )
+    all_label_word_ids = {wid for ids in label_word_ids_by_field.values() for wid in ids}
+    found_labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
+    # Where the next column starts to the right of each label (Part III has two).
+    right_limits = column_right_limits(printed_words, found_labels)
+    box_numbers = box_number_tokens(printed_words)
+    structural_ids = all_label_word_ids | {id(w) for w in box_numbers}
+    # Every amount word goes to exactly one label: same line to its left, else the
+    # nearest label just above it, within its own column. Labels' own words
+    # ("179", "1250") and check marks are never amounts.
+    mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS}
+    placed = place_amounts(all_words, found_labels,
+                           exclude_word_ids=all_label_word_ids | mark_ids,
+                           limits=right_limits)
 
+    claimed_ids = set()     # words some box has read or flagged
     for field_key, field_def in FIELD_MAP.items():
         direction = field_def["search_direction"]
         is_multi = field_def.get("multi_code", False)
@@ -104,7 +144,6 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
-        label_y_map[field_key] = (label_bbox["top"] + label_bbox["bottom"]) / 2
 
         if field_key == "partner_type" and item_g is not None:
             if item_g["status"] == "checked":
@@ -118,24 +157,90 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             continue
 
         if is_multi:
-            # Bound the section to [this label, next label found anywhere on the
-            # page) so one box's codes never leak into the following box.
-            label_doctop = label_bbox.get("doctop", label_bbox["bottom"])
-            later_doctops = [d for d in all_label_doctops if d > label_doctop]
-            section_end = min(later_doctops) if later_doctops else float("inf")
+            # Bound the section to this box's own column, from its label down to
+            # the next label in the same column, so codes never leak into the
+            # next box or across into the other Part III column. doctop (document
+            # y) is used so multi-page groups work.
+            label_doctop = label_bbox.get("doctop", label_bbox["top"])
+            col_left = label_bbox["x0"] - _CODE_COLUMN_LEFT
+            col_right = right_limits.get(field_key, float("inf"))
+            # The next box below in this column starts at its label, or at its
+            # printed box number (boxes such as 21 have no field of their own).
+            later = [
+                bb.get("doctop", bb["top"]) for k, bb in found_labels.items()
+                if k != field_key and col_left <= bb["x0"] < col_right
+                and bb.get("doctop", bb["top"]) > label_doctop
+            ] + [
+                w.get("doctop", w["top"]) - 1 for w in box_numbers
+                if col_left <= w["x0"] < col_right
+                and w.get("doctop", w["top"]) > label_doctop + 3
+            ]
+            section_end = min(later) if later else float("inf")
             section_words = [
                 w for w in all_words
                 if label_doctop < w.get("doctop", w["top"]) < section_end
+                and in_column(w, col_left, col_right)
+                and id(w) not in structural_ids
             ]
-            codes = extract_multi_code_pairs(section_words)
+            claimed_ids.update(id(w) for w in section_words)
+            codes, orphans = extract_multi_code_section(section_words)
             fields[field_key] = [
-                MultiCodeField(code=c["code"], value=c["value"], confidence="high")
+                MultiCodeField(code=c["code"], value=c["value"],
+                               confidence=_confidence(field_key, label_bbox, bounds, warnings))
                 for c in codes
             ]
+            if orphans:
+                warnings.append(
+                    f"{field_key}: found {', '.join(orphans)} with no code letter. "
+                    f"Check the PDF and add the code by hand."
+                )
+            unread = unread_form_lines(section_words)
+            if unread:
+                warnings.append(
+                    f"{field_key}: found \"{'; '.join(unread)}\", which is not a code with "
+                    f"an amount. Check the PDF and enter it by hand."
+                )
+            continue
+
+        if field_key not in _NON_AMOUNT_FIELDS:
+            # Amount field: use the amount words placed under this label.
+            claimed_ids.update(id(w) for w in placed.get(field_key, []))
+            values, unread = _placed_amounts(placed.get(field_key, []))
+            beginning = []
+            if field_key.startswith("liability_"):
+                beginning = beginning_column_words(
+                    printed_words, label_bbox, placed.get(field_key, []))
+            if beginning:
+                # The export holds one amount per liability, so a beginning
+                # balance must never be passed off as the ending one.
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found {', '.join(values + unread)}, including an amount in "
+                    f"the Beginning column. Check the PDF and enter the ending amount by hand."
+                )
+            elif unread:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
+                    f"clear amount. Check the PDF and enter it by hand."
+                )
+            elif not values:
+                fields[field_key] = FieldValue(value="", confidence="not_found")
+            elif len(values) == 1:
+                fields[field_key] = FieldValue(
+                    value=values[0],
+                    confidence=_confidence(field_key, label_bbox, bounds, warnings),
+                )
+            else:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found more than one amount for this box "
+                    f"({', '.join(values)}). Check the PDF and enter the right one by hand."
+                )
             continue
 
         if direction == "right":
-            value_type = "text" if field_key in _NON_AMOUNT_FIELDS else "amount"
+            value_type = "text"
             other_label_word_ids = {
                 wid for k, ids in label_word_ids_by_field.items() if k != field_key
                 for wid in ids
@@ -143,7 +248,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             raw_value = find_value_right(
                 all_words, label_bbox, value_type=value_type,
                 exclude_word_ids=other_label_word_ids,
-            )
+                right_limit=right_limits[field_key],
+            ) or find_form_value_under(all_words, label_bbox)
         else:
             raw_value = find_value_below(all_words, label_bbox)
 
@@ -151,42 +257,20 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue
 
-        # Reject values that don't look like dollar amounts for numeric fields.
-        # This catches label fragments ("K-3", "K1") that slip through Pass 2.
-        if field_key not in _NON_AMOUNT_FIELDS and not _DOLLAR_VALUE_RE.match(raw_value):
-            fields[field_key] = FieldValue(value="", confidence="not_found")
-            continue
-
         confidence = _confidence(field_key, label_bbox, bounds, warnings)
 
         fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
 
-    # Deduplication pass: when the same dollar amount appears in two consecutive
-    # numeric fields, the earlier field (higher on the page) is the true owner;
-    # the later field received a bleed-through value and should be cleared.
-    ordered_keys = list(FIELD_MAP.keys())
-    for i in range(len(ordered_keys) - 1):
-        k1, k2 = ordered_keys[i], ordered_keys[i + 1]
-        if k1 in _NON_AMOUNT_FIELDS or k2 in _NON_AMOUNT_FIELDS:
-            continue
-        fv1, fv2 = fields.get(k1), fields.get(k2)
-        # "0" is excluded from dedup: it's an extremely common legitimate value
-        # across many unrelated boxes, unlike a specific nonzero dollar amount
-        # repeating by coincidence, which is what this pass exists to catch.
-        if not (isinstance(fv1, FieldValue) and fv1.value
-                and isinstance(fv2, FieldValue) and fv2.value
-                and fv1.value == fv2.value
-                and fv1.value != "0"):
-            continue
-        if k1 not in label_y_map or k2 not in label_y_map:
-            continue
-        # Whichever field has the HIGHER (smaller y value) label is the true owner.
-        if label_y_map[k1] <= label_y_map[k2]:
-            fields[k2] = FieldValue(value="", confidence="not_found")
-            warnings[:] = [w for w in warnings if w != f"low_confidence: {k2}"]
-        else:
-            fields[k1] = FieldValue(value="", confidence="not_found")
-            warnings[:] = [w for w in warnings if w != f"low_confidence: {k1}"]
+    # A dollar amount typed into a field that no box above claimed (Box 21, or a
+    # layout this app doesn't know) must not vanish without a word.
+    unclaimed = unclaimed_form_amounts(
+        all_words, claimed_ids, found_labels,
+        known_texts={fields[k].value for k in _NON_AMOUNT_FIELDS if fields[k].value})
+    if unclaimed:
+        warnings.append(
+            f"form_fields: found {', '.join(unclaimed)} typed into the form outside the "
+            f"boxes this app reads. Check the PDF; these amounts are not in the export."
+        )
 
     # Identity fields should never come back not_found on a real K-1; flag it
     # rather than letting it look identical to a legitimately-blank box amount.
@@ -199,19 +283,24 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
 
 
 def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                   page_checkboxes=None) -> ExtractionResult:
+                   page_checkboxes=None, page_forms=None) -> ExtractionResult:
     """Run Pass 3 + 4 over one page group's words only (no cross-partner bleed)."""
     page_indices = [group.main_page_index] + group.continuation_page_indices
 
     all_w = []
     checkboxes = {"boxes": [], "marks": []}
+    form_problems = []
     for idx in page_indices:
         all_w.extend(raw_pages[idx][1])
+        if page_forms is not None:
+            all_w.extend(page_forms[idx]["words"])
+            form_problems.extend(page_forms[idx]["problems"])
         if page_checkboxes is not None:
             checkboxes["boxes"].extend(page_checkboxes[idx]["boxes"])
             checkboxes["marks"].extend(page_checkboxes[idx]["marks"])
 
     fields, warnings = _extract_fields(all_w, bounds, checkboxes)
+    warnings = [_form_warning(p) for p in form_problems] + warnings
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -265,6 +354,12 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
         with pdfplumber.open(pdf_path) as pdf:
             raw_pages = [(i, pdf.pages[i].extract_words()) for i in range(len(pdf.pages))]
             page_checkboxes = [collect_checkboxes(page) for page in pdf.pages]
+            # Values typed into a fillable PDF live in form fields, not page text.
+            page_forms = [collect_form_words(page, raw_pages[i][1])
+                          for i, page in enumerate(pdf.pages)]
+            if has_form(pdf) and not any(f["fields"] or f["problems"] for f in page_forms):
+                for form in page_forms:
+                    form["problems"].append("this PDF has a form whose fields could not be read")
 
             # Pass 1: fingerprint (document-level: vendor banner and year are per-file)
             first_page_words = raw_pages[0][1] if raw_pages else []
@@ -284,7 +379,7 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 try:
                     results.append(
                         _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                                       page_checkboxes)
+                                       page_checkboxes, page_forms)
                     )
                 except Exception as exc:  # one bad partner must not drop the others
                     results.append(_error_result(pdf_path, str(exc),

@@ -2,6 +2,7 @@ import os
 import re
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import PatternFill, Font, Alignment
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP, SECTIONS_ORDER
@@ -11,7 +12,19 @@ _INVALID_SHEET_RE = re.compile(r"[\\/:?*\[\]]")
 
 def sanitize_sheet_name(name: str) -> str:
     """Strip Excel-invalid characters and truncate to 31 characters."""
-    return _INVALID_SHEET_RE.sub("", name)[:31]
+    return _INVALID_SHEET_RE.sub("", ILLEGAL_CHARACTERS_RE.sub("", name))[:31]
+
+
+def _append(ws, row: list) -> None:
+    """Append a row in which text always stays text.
+
+    Values and filenames come from other people's PDFs. openpyxl would store
+    "=..." as a live formula, and refuses control characters outright."""
+    ws.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
+    for cell in ws[ws.max_row]:
+        if isinstance(cell.value, str) and cell.value:
+            cell.data_type = "s"
+            cell.quotePrefix = cell.value.startswith("=")
 
 
 _AMBER = PatternFill("solid", fgColor="FFD966")
@@ -25,6 +38,29 @@ _ALL_FIELD_KEYS = list(FIELD_MAP.keys())
 # of the Analysis sheet; skipping them prevents duplicate headers and data columns.
 _ANALYSIS_SKIP_KEYS = frozenset({"partnership_name", "partnership_ein", "partner_name", "partner_ein"})
 _ANALYSIS_FIELD_KEYS = [k for k in _ALL_FIELD_KEYS if k not in _ANALYSIS_SKIP_KEYS]
+
+
+# Identifiers, names and the Schedule K-3 checkbox are text even when they look
+# like numbers; every other field holds a dollar amount.
+_TEXT_FIELD_KEYS = _ANALYSIS_SKIP_KEYS | {"partner_type", "entity_type", "box_16"}
+
+# Dollar amounts as printed or typed: 12000, 1,234.56, $1,234, -250, (1,234).
+_AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?)(\))?")
+
+
+def _write_amount(cell, text: str) -> None:
+    """Turn an amount cell into a real number; parentheses and a minus are
+    negative. Anything that isn't clearly one amount stays as typed."""
+    match = _AMOUNT_RE.fullmatch(text.strip())
+    if not match:
+        return
+    opening, minus, digits, cents, closing = match.groups()
+    if bool(opening) != bool(closing) or (opening and minus):
+        return
+    digits = digits.replace(",", "")
+    number = float(digits) if cents else int(digits)
+    cell.value = -number if opening or minus else number
+    cell.number_format = "#,##0.00;(#,##0.00)" if cents else "#,##0;(#,##0)"
 
 
 def _field_display(field_val) -> str:
@@ -52,8 +88,18 @@ _CONFIDENCE_LABELS = {
 }
 
 
-def _confidence_label(confidence: str) -> str:
-    return _CONFIDENCE_LABELS.get(confidence, confidence)
+def _confidence_label(field_val) -> str:
+    """Label for one FieldValue or MultiCodeField (None when the field is missing)."""
+    if field_val is None:
+        return _CONFIDENCE_LABELS["not_found"]
+    if field_val.corrected:
+        return "Corrected by hand"
+    return _CONFIDENCE_LABELS.get(field_val.confidence, field_val.confidence)
+
+
+def _needs_check(field_val) -> bool:
+    """Low confidence and not yet corrected by a person: shown amber."""
+    return field_val is not None and field_val.confidence == "low" and not field_val.corrected
 
 
 def _build_analysis_sheet(ws, results):
@@ -63,7 +109,7 @@ def _build_analysis_sheet(ws, results):
         ["Partner Name", "Partner EIN", "Partnership Name", "Partnership EIN", "Tax Year"]
         + [FIELD_MAP[k]["display_name"] for k in _ANALYSIS_FIELD_KEYS]
     )
-    ws.append(headers)
+    _append(ws, headers)
     for cell in ws[1]:
         cell.font = _HEADER_FONT
 
@@ -78,9 +124,15 @@ def _build_analysis_sheet(ws, results):
         for key in _ANALYSIS_FIELD_KEYS:
             fv = result.fields.get(key)
             row.append(_field_display(fv))
-        ws.append(row)
+        _append(ws, row)
 
         row_idx = ws.max_row
+        first_field_col = len(row) - len(_ANALYSIS_FIELD_KEYS) + 1
+        for col, key in enumerate(_ANALYSIS_FIELD_KEYS, start=first_field_col):
+            fv = result.fields.get(key)
+            # A multi-code box joins its codes in one cell ("Z=12,000; AH=3,500"), so it stays text.
+            if key not in _TEXT_FIELD_KEYS and isinstance(fv, FieldValue):
+                _write_amount(ws.cell(row=row_idx, column=col), fv.value)
         fill = _GREEN if not result.warnings and not result.errors else (
             _RED if result.errors else _AMBER
         )
@@ -102,7 +154,7 @@ def _build_summary_sheet(ws, results, calibrated: bool = True):
         note_cell.alignment = Alignment(wrap_text=True)
         ws.row_dimensions[1].height = 30
 
-    ws.append(["Partner Name", "Partner EIN", "Partnership Name", "Tax Year", "Warnings", "Errors"])
+    _append(ws, ["Partner Name", "Partner EIN", "Partnership Name", "Tax Year", "Warnings", "Errors"])
     header_row = ws.max_row
     for cell in ws[header_row]:
         cell.font = _HEADER_FONT
@@ -116,7 +168,7 @@ def _build_summary_sheet(ws, results, calibrated: bool = True):
             len(result.warnings),
             len(result.errors),
         ]
-        ws.append(row)
+        _append(ws, row)
         row_idx = ws.max_row
         fill = _GREEN if not result.warnings and not result.errors else (
             _RED if result.errors else _AMBER
@@ -126,7 +178,7 @@ def _build_summary_sheet(ws, results, calibrated: bool = True):
 
 
 def _build_partner_sheet(ws, result):
-    ws.append(["Field", "Value", "Confidence"])
+    _append(ws, ["Field", "Value", "Confidence"])
     for cell in ws[1]:
         cell.font = _HEADER_FONT
 
@@ -138,7 +190,7 @@ def _build_partner_sheet(ws, result):
         if not section_fields:
             continue
 
-        ws.append([f"── {section} ──", "", ""])
+        _append(ws, [f"── {section} ──", "", ""])
         ws[ws.max_row][0].font = Font(bold=True)
 
         for key, defn in section_fields:
@@ -146,23 +198,21 @@ def _build_partner_sheet(ws, result):
             if isinstance(fv, list):
                 for mc in fv:
                     label = f"  {defn['display_name']} Code {mc.code}"
-                    ws.append([label, mc.value, _confidence_label(mc.confidence)])
-                    if mc.confidence == "low":
+                    _append(ws, [label, mc.value, _confidence_label(mc)])
+                    _write_amount(ws[ws.max_row][1], mc.value)
+                    if _needs_check(mc):
                         ws[ws.max_row][1].fill = _AMBER
             else:
                 display = _field_display(fv)
-                if isinstance(fv, FieldValue) and fv.corrected:
-                    label = "Corrected by hand"
-                else:
-                    label = _confidence_label(
-                        fv.confidence if isinstance(fv, FieldValue) else "not_found")
-                ws.append([defn["display_name"], display, label])
-                if isinstance(fv, FieldValue) and fv.confidence == "low":
+                _append(ws, [defn["display_name"], display, _confidence_label(fv)])
+                if key not in _TEXT_FIELD_KEYS:
+                    _write_amount(ws[ws.max_row][1], display)
+                if _needs_check(fv):
                     ws[ws.max_row][1].fill = _AMBER
 
 
 def _build_warnings_sheet(ws, results):
-    ws.append(["Source File", "Field", "Issue"])
+    _append(ws, ["Source File", "Field", "Issue"])
     for cell in ws[1]:
         cell.font = _HEADER_FONT
 
@@ -170,9 +220,9 @@ def _build_warnings_sheet(ws, results):
         # Fix 3: show only the filename, not the full temp path.
         filename = os.path.basename(result.source_file)
         for warning in result.warnings:
-            ws.append([filename, warning, ""])
+            _append(ws, [filename, warning, ""])
         for error in result.errors:
-            ws.append([filename, "ERROR", error])
+            _append(ws, [filename, "ERROR", error])
             ws[ws.max_row][2].fill = _RED
 
 

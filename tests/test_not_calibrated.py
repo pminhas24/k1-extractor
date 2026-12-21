@@ -80,15 +80,15 @@ def test_excel_partner_sheet_labels_values_not_calibrated():
     wb = build_workbook([_result(False, "not_calibrated")])
     rows = _partner_rows(wb)
     assert rows[0] == ["Field", "Value", "Confidence"]
-    box1 = next(r for r in rows if r[1] == "45,230")
+    box1 = next(r for r in rows if r[1] == 45230)
     assert box1[2] == "Not calibrated"
-    z = next(r for r in rows if r[1] == "12,000")
+    z = next(r for r in rows if r[1] == 12000)
     assert z[2] == "Not calibrated"
 
 
 def test_excel_partner_sheet_labels_calibrated_values_high():
     wb = build_workbook([_result(True, "high")])
-    box1 = next(r for r in _partner_rows(wb) if r[1] == "45,230")
+    box1 = next(r for r in _partner_rows(wb) if r[1] == 45230)
     assert box1[2] == "High"
 
 
@@ -126,7 +126,7 @@ def test_preview_and_export_carry_not_calibrated(client):
     wb = load_workbook(io.BytesIO(client.get("/export").data))
     assert wb["Summary"]["A1"].value.startswith("Not calibrated")
     box1 = next(r for r in wb["Test Partner Alpha"].iter_rows(values_only=True)
-                if r[1] == "45,230")
+                if r[1] == 45230)
     assert box1[2] == "Not calibrated"
 
 
@@ -144,5 +144,5 @@ def test_excel_labels_a_hand_corrected_value_as_corrected():
     result = _result(False, "not_calibrated")
     result.fields["box_1"] = FieldValue(value="46,000", confidence="not_calibrated",
                                         corrected=True)
-    box1 = next(r for r in _partner_rows(build_workbook([result])) if r[1] == "46,000")
+    box1 = next(r for r in _partner_rows(build_workbook([result])) if r[1] == 46000)
     assert box1[2] == "Corrected by hand"

@@ -53,6 +53,7 @@ You only need this section if you are **not** using `K1Extractor.exe` (for examp
 
 ⚠️ **Important:** This tool works only with K-1 PDFs that were created by tax software (Drake, UltraTax, ProConnect, Lacerte, etc.). If your K-1s were **scanned on a scanner**, the tool cannot read them — it needs the original digital PDF, not a photo of the form.
 
+💡 **Fillable PDFs:** A K-1 that was typed into a fillable PDF form and saved works too. If the tool can't read the form's fields, it tells you in the "Check these by hand" list: open the PDF, print it to a new PDF ("Microsoft Print to PDF" or "Save as PDF"), and upload that copy.
 ---
 
 ## Section 3: One-Time Installation From Source (Windows)
@@ -305,7 +306,7 @@ At the top of the screen, checkboxes let you show or hide specific fields. By de
 **"Check these by hand" list:** Below the table, an amber box lists anything the tool wants you to look at, with the partner's name. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or the boxes can't be read, the Partner Type cell is left empty and amber and the list tells you to check Item G on the PDF. The tool never guesses this value. Type the correct value into the cell.
 
 **Correcting a value:**
-Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved.
+Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved. Clicking into a cell and away again without changing it saves nothing, and a blank cell's "—" is never saved as a value, so the warning stays until you enter something. Correcting a flagged value (for example Partner Type after an Item G warning) also clears its amber color and removes its line from the "Check these by hand" list and the Excel Warnings sheet.
 
 ⚠️ **Important:** Edits made here are saved for the current session only. If you start over or close the browser, they are lost. Make your corrections before clicking Export.
 
@@ -339,6 +340,8 @@ This is the main sheet. One row per partner, one column per K-1 field. Use this 
 - Filtering to show only partners with a specific value
 - Cross-partner comparisons
 
+Amounts are real numbers, so you can sum and sort them; negatives show in parentheses. EINs, SSNs and the tax year are text. Boxes with letter codes (such as Box 20) show all codes in one text cell here; each partner's own sheet lists every code as a separate number.
+
 Row colors:
 - **Green** — all fields extracted cleanly
 - **Amber** — one or more fields were low confidence (check those values)
@@ -360,7 +363,7 @@ Use these sheets when you need to look up a specific partner's full detail, rath
 
 The **Confidence** column labels every value: **High**, **Low (check)**, **Not found**, **Not calibrated** (no calibration file, so the position wasn't checked), or **Corrected by hand** (you typed it in on the Preview screen).
 
-Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF.
+Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF. A value you corrected on the Preview screen is no longer amber.
 
 ### The "Warnings" Sheet
 

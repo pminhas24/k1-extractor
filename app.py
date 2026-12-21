@@ -73,7 +73,7 @@ def _result_to_dict(result) -> dict:
     for key, fv in result.fields.items():
         if isinstance(fv, list):
             fields[key] = [
-                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": False}
+                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": mc.corrected}
                 for mc in fv
             ]
         else:
@@ -104,7 +104,8 @@ def _dict_to_result(d: dict):
     for key, fv in d["fields"].items():
         if isinstance(fv, list):
             fields[key] = [
-                MultiCodeField(code=mc["code"], value=mc["value"], confidence=mc["confidence"])
+                MultiCodeField(code=mc["code"], value=mc["value"], confidence=mc["confidence"],
+                               corrected=mc.get("corrected", False))
                 for mc in fv
             ]
         else:
@@ -232,7 +233,9 @@ def edit():
     fid = body["file_id"]
     field_key = body["field_key"]
     new_value = body["value"]
-
+    # "—" is how the preview and Excel show a blank, never a value of its own.
+    if str(new_value).strip() == "—":
+        return jsonify({"error": "'—' is the blank placeholder, not a value"}), 400
     result = data["results"].get(fid)
     if not result or field_key not in result["fields"]:
         return jsonify({"error": "unknown file_id or field_key"}), 404
@@ -252,6 +255,16 @@ def edit():
     else:
         fv["value"] = new_value
         fv["corrected"] = True
+
+    # A value corrected by hand has been checked by a person, so its own
+    # warnings (Item G unreadable, low confidence, more than one amount, ...)
+    # no longer apply. Other fields' warnings stay.
+    result["warnings"] = [
+        w for w in result.get("warnings", [])
+        if not (w.startswith(f"{field_key}:")
+                or w == f"low_confidence: {field_key}"
+                or w.startswith(f"not_found: {field_key} "))
+    ]
 
     return jsonify({"ok": True})
 

@@ -110,7 +110,7 @@ def test_app_serves_and_exports_all_partners(client):
     box1_col = headers.index("Box 1: Ordinary Business Income (Loss)")
     rows = {row[name_col]: row[box1_col] for row in ws.iter_rows(min_row=2, values_only=True)}
     assert rows == {
-        "Test Partner Alpha": "11,111",
-        "Test Partner Bravo": "99,999",
-        "Test Partner Charlie": "33,333",
+        "Test Partner Alpha": 11111,
+        "Test Partner Bravo": 99999,
+        "Test Partner Charlie": 33333,
     }

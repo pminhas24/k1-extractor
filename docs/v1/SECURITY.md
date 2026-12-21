@@ -154,6 +154,8 @@ Yes, with two minor caveats:
 | CSRF protection | None (all requests are same-origin on localhost) | Add Flask-WTF CSRF tokens for POST endpoints |
 | Input validation | `secure_filename` on upload; `request.json` guard on `/extract` and `/edit` | Validate field_key against allowed keys in `/edit` to prevent session pollution |
 
+**Untrusted PDF text:** K-1 PDFs and their filenames come from other people. `static/js/app.js` escapes values and filenames (`escapeHtml`) before they go into `innerHTML`, and `excel/workbook_builder.py` writes text starting with `=` as text, so a crafted PDF can't run a script in the preview or a formula in the workbook. Covered by `tests/test_untrusted_text.py`.
+
 **Specific finding on `/edit`:** The `/edit` endpoint accepts a `field_key` from the request body and uses it to update session data without validating that it is a known key from `FIELD_MAP`. An attacker with local network access could inject arbitrary keys into the results dict. For a local-only tool this is low risk, but for any hosted deployment, validate `field_key` against `FIELD_MAP.keys()`.
 
 ---
@@ -233,5 +235,5 @@ Work through this checklist top to bottom before running `git push`.
 - [ ] **`app.secret_key` is not hardcoded** — confirm `app.py` line 17 reads `os.environ.get("FLASK_SECRET", os.urandom(24))` and there is no string literal secret.
 - [ ] **`debug=False` in `app.run()`** — confirm `app.run(port=5000, debug=False)` in `app.py` line 219.
 - [ ] **`.claude/` is excluded** — confirm `.claude/` is in `.gitignore` and not staged.
-- [ ] **Run the full test suite** — `pytest -v` should show all 51 tests passing before push.
+- [ ] **Run the full test suite** — `python -m pytest tests/ -v` should show every test passing before push.
 - [ ] **Check `git diff --staged`** — do a final review of exactly what is about to be committed.

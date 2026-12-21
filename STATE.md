@@ -9,8 +9,10 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 88/88 passing (2026-07-20)
-- **Last verifier verdict:** PASS on the zero-value bugfix, 2026-07-20.
+- **Last full `pytest` result:** 228/228 passing (2026-12-21). Run it from a folder
+  outside the repo if `config/bounds_2024.json` exists locally (see Facts).
+- **Last verifier verdict:** PASS on the six PR #6 fixes, 2026-12-21 (the first run
+  failed fixes 1 and 4; corrected in `9ef011b` and `d804867`).
 - **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
 - **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
@@ -103,6 +105,39 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   truthy in both Python and JS, so these don't need `is not None`/`!== null` guards.
   Only fix a truthy check here if a value is ever stored as an actual int/float 0
   instead of the string `"0"`.
+
+- 2026-12-21: Part III on the real 2025 form: amounts sit in field boxes ~11pt BELOW
+  their labels, in two columns. Amount fields now use `field_extractor.place_amounts`:
+  each amount word goes to one label (same line to its left, else nearest label above
+  within 20pt) inside its column (`column_right_limits`: next label or box-number token
+  to the right). Two amounts for one box -> blank, "low", warning. The adjacent-box
+  dedup pass was removed (one owner per word makes it unnecessary, and it dropped real
+  equal amounts such as Box 1 = Box 14). Multi-code sections are column-bounded and warn
+  on amounts with no code. `find_field_label` prefers a label printed after its box
+  number ("Credits" also appears in the Part III title). /edit clears the corrected
+  field's own warnings. The fixture rule above about amounts needing to be unique per
+  partner no longer applies.
+- 2026-12-21: `tests/pdfs/k1_2025_demo.pdf` is an incremental update on top of the IRS
+  form in test_k1_partner3.pdf (that file is read, never changed), built by
+  `generate_fixtures.build_flattened_2025_form`: form content kept, old overlay, fields
+  and AcroForm dropped, values printed in the form's own field boxes. Tests also build
+  tmp PDFs with the same function for other value sets.
+- 2026-12-21: Only `box_*` labels and the box number just left of each start a column
+  (`column_right_limits`). Item K1 has Beginning and Ending columns; a Beginning amount
+  leaves the liability blank with a warning.
+- 2026-12-21: `extractor/form_fields.py` turns typed form-field values into words with
+  `form_field`/`form_line`/`form_rect` keys. They are never labels or box numbers, and
+  their column goes by the middle of the field box. Test PDFs come from
+  `generate_fixtures.build_fillable_2025_form`.
+- 2026-12-21: Excel amounts are numeric cells, so tests compare with `45230`, not
+  `"45,230"`. All rows go through `_append`, which keeps `=...` as text.
+- 2026-12-21: A local, git-ignored `config/bounds_2024.json` makes 6 e2e tests fail
+  (`calibrated is False`) when pytest runs from the repo root. CI has no such file.
+- 2026-12-21: `tests/js_app.py` runs the real `app.js` under Node when Node is
+  installed; otherwise those tests skip.
+- 2026-12-21: Known gaps, not fixed: printed amounts of 1-23 look like box numbers and
+  are dropped; a blank SSN or name can pick up nearby label text; long printed names
+  are cut off; clearing a multi-code cell turns it green although nothing is saved.
 
 ## Lessons
 

@@ -66,7 +66,7 @@ def test_partner_sheet_has_box_1_value():
     wb = build_workbook([result])
     partner_sheet = next(wb[name] for name in wb.sheetnames if "John Smith" in name)
     values = [row[1].value for row in partner_sheet.iter_rows(min_row=2) if row[1].value]
-    assert "45,230" in values
+    assert 45230 in values
 
 
 def test_warnings_sheet_lists_warnings():

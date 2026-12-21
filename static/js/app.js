@@ -10,6 +10,12 @@ function showScreen(name) {
   screens[name].classList.add('active');
 }
 
+// PDF text and filenames are data: escape them before they go into innerHTML.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, c => HTML_ESCAPES[c]);
+}
+
 // ── Upload Screen ──────────────────────────────────────────────
 const dropZone   = document.getElementById('drop-zone');
 const fileInput  = document.getElementById('file-input');
@@ -30,7 +36,7 @@ function renderFileList() {
 }
 
 function addFiles(files) {
-  const pdfs = Array.from(files).filter(f => f.name.endsWith('.pdf'));
+  const pdfs = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.pdf'));
   selectedFiles = [...selectedFiles, ...pdfs];
   renderFileList();
 }
@@ -69,7 +75,7 @@ btnProcess.addEventListener('click', async () => {
     fileIdMap[file_ids[i]] = f.name;
     const li = document.createElement('li');
     li.id = `progress-${file_ids[i]}`;
-    li.innerHTML = `<span>${f.name}</span><span class="status-badge status-pending" id="badge-${file_ids[i]}">Pending</span>`;
+    li.innerHTML = `<span>${escapeHtml(f.name)}</span><span class="status-badge status-pending" id="badge-${file_ids[i]}">Pending</span>`;
     progressList.appendChild(li);
   });
 
@@ -111,6 +117,9 @@ const btnToExport    = document.getElementById('btn-to-export');
 
 let previewData = [];
 
+// Shown for a blank value. It is only a placeholder and is never saved.
+const BLANK = '—';
+
 // Sourced from FIELD_MAP (server-rendered into window.FIELD_OPTIONS) so the
 // preview table and the field-filter checkboxes never drift out of sync with
 // what the extractor actually produces.
@@ -122,8 +131,13 @@ function getFieldValue(result, key) {
   }
   const fv = result.fields[key];
   if (!fv) return { value: '—', confidence: 'not_found' };
+  // A value corrected by hand is no longer flagged: no amber, no low label.
+  if (!Array.isArray(fv) && fv.corrected) {
+    return { value: fv.value || '—', confidence: 'corrected' };
+  }
   if (Array.isArray(fv)) {
     const confidence = fv.length === 0 ? 'high'
+      : fv.every(mc => mc.corrected) ? 'corrected'
       : fv.some(mc => mc.confidence === 'low') ? 'low'
       : fv.some(mc => mc.confidence === 'not_calibrated') ? 'not_calibrated' : 'high';
     return { value: fv.map(mc => `${mc.code}=${mc.value}`).join('; ') || '—', confidence };
@@ -137,6 +151,7 @@ const CONFIDENCE_TITLES = {
   not_calibrated: 'Not calibrated: no calibration file, value not position-checked',
   low: 'Low confidence: check against the PDF',
   not_found: 'Not found on the PDF',
+  corrected: 'Corrected by hand',
 };
 
 function renderCalibrationBanner() {
@@ -155,7 +170,7 @@ async function renderPreview() {
   });
 
   let html = '<table><thead><tr>';
-  visibleFields.forEach(f => { html += `<th>${f.label}</th>`; });
+  visibleFields.forEach(f => { html += `<th>${escapeHtml(f.label)}</th>`; });
   html += '</tr></thead><tbody>';
 
   previewData.forEach((result, rIdx) => {
@@ -166,7 +181,7 @@ async function renderPreview() {
       const editable = !['partner_name','partnership_name','tax_year'].includes(f.key)
         ? 'contenteditable="true"' : '';
       const title = CONFIDENCE_TITLES[confidence] ? `title="${CONFIDENCE_TITLES[confidence]}"` : '';
-      html += `<td class="${cls}" ${editable} ${title} data-rid="${rIdx}" data-key="${f.key}">${value}</td>`;
+      html += `<td class="${cls}" ${editable} ${title} data-rid="${rIdx}" data-key="${f.key}">${escapeHtml(value)}</td>`;
     });
     html += '</tr>';
   });
@@ -177,12 +192,20 @@ async function renderPreview() {
 
   // Inline edit handler
   tableContainer.querySelectorAll('td[contenteditable="true"]').forEach(cell => {
+    const shown = cell.textContent.trim();
     cell.addEventListener('blur', async () => {
       const rIdx = parseInt(cell.dataset.rid);
       const key = cell.dataset.key;
       const text = cell.textContent.trim();
       const result = previewData[rIdx];
       const fileId = result.file_id;
+
+      // Clicking away without a change is not a correction: saving it would
+      // clear the field's warning although nobody checked the value.
+      if (text === shown || text === BLANK || (text === '' && shown === BLANK)) {
+        cell.textContent = shown;
+        return;
+      }
 
       let accepted = true;
       if (Array.isArray(result.fields[key])) {
@@ -194,8 +217,15 @@ async function renderPreview() {
           if (eq <= 0) { accepted = false; break; }  // unparseable — reject, don't guess
           edits.push({ code: pair.slice(0, eq).trim().toUpperCase(), value: pair.slice(eq + 1).trim() });
         }
+        if (edits.some(e => e.value === BLANK)) {
+          cell.textContent = shown;
+          return;
+        }
         if (accepted) {
-          for (const { code, value } of edits) {
+          // Send only the codes that changed, so the others are not marked as checked.
+          const changed = edits.filter(e =>
+            !result.fields[key].some(mc => mc.code === e.code && mc.value === e.value));
+          for (const { code, value } of changed) {
             const resp = await fetch('/edit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
