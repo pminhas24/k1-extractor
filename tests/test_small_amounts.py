@@ -1,0 +1,115 @@
+"""Printed whole-dollar amounts from 1 to 23 look like box numbers. Inside a
+box's amount area they are amounts; when that can't be told, the box is blank
+with a warning."""
+import pytest
+
+from extractor.orchestrator import _extract_fields, extract_k1
+from tests.conftest import make_word
+from tests.test_part3_placement import (
+    AMOUNT_KEYS, CAPITAL, LIABILITY_ROWS, MULTI_KEYS, _form_pdf, _text_in_box, _value, _warnings)
+
+
+def _row(top, *cells):
+    """Words of one printed row from (x, text) cells."""
+    words = []
+    for x, text in cells:
+        for token in text.split():
+            words.append(make_word(token, x, top))
+            x = words[-1]["x1"] + 4
+    return words
+
+
+@pytest.mark.parametrize("first", [1, 8])
+def test_every_part_iii_box_reads_small_amounts(tmp_path, first):
+    values = {key: str(first + i % 16) for i, key in enumerate(AMOUNT_KEYS)}
+    result = extract_k1(_form_pdf(tmp_path, values))
+    assert {k: _value(result, k) for k in values} == values
+    assert not [w for w in result.warnings if w.startswith("box_")]
+
+
+@pytest.mark.parametrize("amount", ["1", "5", "23"])
+def test_a_box_may_hold_its_own_number_as_an_amount(tmp_path, amount):
+    """The form prints the box number left of the label, so a "5" in Box 5 is $5."""
+    result = extract_k1(_form_pdf(tmp_path, {"box_1": amount, "box_5": amount}))
+    assert (_value(result, "box_1"), _value(result, "box_5")) == (amount, amount)
+
+
+def test_small_amounts_beside_right_column_codes(tmp_path):
+    """Box 1 and Box 14 share a row: "12" is followed closely by Box 14's code."""
+    values = {"box_1": "12", "box_11": [("A", "7"), ("B", "9")]}
+    values.update({k: [("A", "3"), ("ZZ", "14")] for k in MULTI_KEYS if k not in ("box_11", "box_13")})
+    result = extract_k1(_form_pdf(tmp_path, values))
+    assert {k: _value(result, k) for k in values} == values
+
+
+def test_small_code_amounts_level_with_a_code_in_the_next_column(tmp_path):
+    values = {"box_11": [("A", "12"), ("B", "14")]}
+    text = [_text_in_box(462, 466, 480, "Z"), _text_in_box(574, 466, 480, "8")]
+    result = extract_k1(_form_pdf(tmp_path, {**values, "text": text}))
+    assert _value(result, "box_11") == values["box_11"]
+    assert _value(result, "box_20") == [("Z", "8")]
+
+
+def test_a_small_amount_with_no_code_is_flagged(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"box_15": [("", "9")]}))
+    assert _value(result, "box_15") == []
+    (warning,) = _warnings(result, "box_15")
+    assert "9" in warning and "code" in warning
+
+
+def test_small_capital_and_liability_amounts(tmp_path):
+    capital = {k: str(i + 3) for i, k in enumerate(CAPITAL)}
+    text = [_text_in_box(302.4, *row, str(i + 11)) for i, row in enumerate(LIABILITY_ROWS.values())]
+    result = extract_k1(_form_pdf(tmp_path, {**capital, "text": text}))
+    assert {k: _value(result, k) for k in capital} == capital
+    assert [_value(result, k) for k in LIABILITY_ROWS] == ["11", "12", "13"]
+
+
+@pytest.mark.parametrize("ending", [None, "7,000"])
+def test_a_small_beginning_liability_is_flagged(tmp_path, ending):
+    row = LIABILITY_ROWS["liability_nonrecourse"]
+    text = [_text_in_box(215.2, *row, "5")] + ([_text_in_box(302.4, *row, ending)] if ending else [])
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    assert _value(result, "liability_nonrecourse") == ""
+    assert len(_warnings(result, "liability_nonrecourse")) == 1
+
+
+def test_an_empty_form_reads_no_box_number_as_an_amount(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {}))
+    assert [k for k in AMOUNT_KEYS + MULTI_KEYS if _value(result, k)] == []
+    assert not [w for w in result.warnings if w.startswith("box_")]
+
+
+# ---------------------------------------------------------------- other layouts
+
+def test_a_neighbours_box_number_is_not_an_amount():
+    fields, warnings = _extract_fields(
+        _row(300, (36, "Interest income"), (300, "21 Foreign taxes paid or accrued")), None)
+    assert fields["box_5"].value == ""
+    assert not [w for w in warnings if w.startswith("box_5:")]
+
+
+def test_a_box_number_printed_before_the_amount_is_ignored():
+    fields, _ = _extract_fields(_row(300, (36, "Interest income"), (300, "5"), (400, "1,234")), None)
+    assert fields["box_5"].value == "1,234"
+
+
+@pytest.mark.parametrize("cells", [
+    [(300, "5")],                               # Box 5's own number, or $5?
+    [(300, "12"), (340, "Foreign taxes")],      # a neighbour's number, or $12?
+])
+def test_a_number_that_could_be_either_is_blank_with_a_warning(cells):
+    fields, warnings = _extract_fields(_row(300, (36, "Interest income"), *cells), None)
+    assert (fields["box_5"].value, fields["box_5"].confidence) == ("", "low")
+    (warning,) = [w for w in warnings if w.startswith("box_5:")]
+    assert cells[0][1] in warning
+
+
+def test_a_small_number_alone_beside_its_label_is_an_amount():
+    fields, _ = _extract_fields(_row(300, (36, "Interest income"), (300, "12")), None)
+    assert fields["box_5"].value == "12"
+
+
+def test_a_percentage_is_not_an_amount():
+    fields, _ = _extract_fields(_row(300, (36, "Interest income"), (300, "20 %")), None)
+    assert fields["box_5"].value == ""

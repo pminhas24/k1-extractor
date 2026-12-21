@@ -424,7 +424,7 @@ _BELOW_MAX = 20.0            # value box centre at most this far below its label
 
 def is_amount_word(text: str) -> bool:
     text = text.strip()
-    if not AMOUNT_RE.match(text) or _BOX_NUMBER_TOKEN_RE.match(text):
+    if not AMOUNT_RE.match(text):
         return False
     return text.startswith("(") == text.endswith(")")
 
@@ -445,13 +445,59 @@ def _mid(obj: dict) -> float:
     return obj.get("doctop", obj["top"]) + (obj["bottom"] - obj["top"]) / 2
 
 
-def box_number_tokens(words: list) -> list:
-    """Box-number words ("14", "9a") printed just left of a label on their line."""
+def _is_small_number(text: str) -> bool:
+    """A bare 1-23: a dollar amount or a box number, depending on where it is."""
+    return bool(_BOX_NUMBER_TOKEN_RE.match(text)) and text.isdigit()
+
+
+def _has_letter(text: str) -> bool:
+    return any(c.isalpha() for c in text)
+
+
+def _column_starts(words: list, label_bboxes: dict) -> list:
+    """x where each numbered box starts: its printed number, else its label."""
+    starts = []
+    for key, bb in label_bboxes.items():
+        if bb is not None and key.startswith("box_"):
+            starts.append((_box_number_before(words, bb) or bb)["x0"])
+    return starts
+
+
+def box_number_tokens(words: list, label_bboxes: dict) -> list:
+    """Numbers that belong to the text right after them: a box number before its
+    label ("14 Self-employment"), or a percentage ("20 %").
+
+    A number in one column followed by a code in the next is not one of these:
+    Box 1's "12" can sit just left of Box 14's code "A"."""
+    starts = _column_starts(words, label_bboxes)
+
+    def belongs_to(v, w):
+        return (0 < v["x0"] - w["x1"] <= 20 and abs(v["top"] - w["top"]) < 3
+                and (_has_letter(v["text"]) or v["text"] == "%")
+                and not any(w["x1"] <= x <= v["x1"] for x in starts))
+
     return [
         w for w in words
         if _BOX_NUMBER_TOKEN_RE.match(w["text"])
-        and any(0 < v["x0"] - w["x1"] <= 20 and abs(v["top"] - w["top"]) < 3
-                for v in words if v is not w)
+        and any(belongs_to(v, w) for v in words if v is not w)
+    ]
+
+
+def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: dict,
+                           right_limit: float, own_number: str) -> list:
+    """Those of a box's placed words that may be a box number after all.
+
+    A bare 1-23 is doubtful when text follows it further along the same line, or
+    when it equals the box's own number and the form doesn't print that number
+    in its usual place left of the label."""
+    own_number_seen = _box_number_before(printed_words, label_bbox) is not None
+    return [
+        w for w in amount_words
+        if "form_field" not in w and _is_small_number(w["text"]) and (
+            (w["text"] == own_number and not own_number_seen)
+            or any(v["x0"] > w["x1"] and v["x1"] <= right_limit + 1
+                   and abs(v["top"] - w["top"]) < 3 and _has_letter(v["text"])
+                   for v in printed_words))
     ]
 
 
@@ -527,7 +573,8 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     nearest label above it within _BELOW_MAX, counting only labels whose column
     holds the word. Words that fit no label are left unplaced. Words typed into
     a form field are placed whatever they say, so the caller can flag text that
-    isn't an amount."""
+    isn't an amount. Box numbers must be in exclude_word_ids: a bare 1-23 inside
+    a label's area otherwise counts as an amount."""
     labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     limits = limits if limits is not None else column_right_limits(words, labels)
     owners: dict = {}
@@ -556,6 +603,13 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     return owners
 
 
+def _amounts_without_code(line: str) -> list:
+    """Amounts on a line that has no code. A bare 1-23 counts only when the line
+    holds nothing but numbers, so "Page 1 of 2" is not one."""
+    return [t for t in line.split()
+            if is_amount_word(t) and not (_is_small_number(t) and _has_letter(line))]
+
+
 def extract_multi_code_section(section_words: list) -> tuple:
     """Like extract_multi_code_pairs, but also returns amounts found on a line
     with no code letter (so they can be flagged instead of silently lost)."""
@@ -565,7 +619,7 @@ def extract_multi_code_section(section_words: list) -> tuple:
         if match:
             pairs.append({"code": match.group(1), "value": match.group(2).strip()})
         else:
-            orphans.extend(t for t in line.split() if is_amount_word(t))
+            orphans.extend(_amounts_without_code(line))
     return pairs, orphans
 
 
@@ -615,7 +669,7 @@ def unread_form_lines(section_words: list) -> list:
         match = _MULTI_CODE_RE.match(line)
         if match and match.end() == len(line):
             continue
-        if not match and any(is_amount_word(t) for t in line.split()):
+        if not match and _amounts_without_code(line):
             continue
         unread.append(line)
     return unread

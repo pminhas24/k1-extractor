@@ -22,6 +22,7 @@ from extractor.field_extractor import (
     place_amounts,
     box_number_tokens,
     beginning_column_words,
+    doubtful_small_numbers,
     unclaimed_form_amounts,
     MARK_TEXTS,
 )
@@ -125,14 +126,14 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     found_labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     # Where the next column starts to the right of each label (Part III has two).
     right_limits = column_right_limits(printed_words, found_labels)
-    box_numbers = box_number_tokens(printed_words)
+    box_numbers = box_number_tokens(printed_words, found_labels)
     structural_ids = all_label_word_ids | {id(w) for w in box_numbers}
     # Every amount word goes to exactly one label: same line to its left, else the
     # nearest label just above it, within its own column. Labels' own words
     # ("179", "1250") and check marks are never amounts.
     mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS}
     placed = place_amounts(all_words, found_labels,
-                           exclude_word_ids=all_label_word_ids | mark_ids,
+                           exclude_word_ids=structural_ids | mark_ids,
                            limits=right_limits)
 
     claimed_ids = set()     # words some box has read or flagged
@@ -206,11 +207,23 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         if field_key not in _NON_AMOUNT_FIELDS:
             # Amount field: use the amount words placed under this label.
             claimed_ids.update(id(w) for w in placed.get(field_key, []))
-            values, unread = _placed_amounts(placed.get(field_key, []))
+            box_words = placed.get(field_key, [])
+            doubtful = doubtful_small_numbers(
+                box_words, printed_words, label_bbox, right_limits[field_key],
+                own_number=field_key.removeprefix("box_"))
+            if doubtful and len(doubtful) == len(box_words):
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found {', '.join(w['text'] for w in doubtful)}, which could "
+                    f"be an amount or a box number. Check the PDF and enter it by hand."
+                )
+                continue
+            # Next to a clear amount, a doubtful number is the box number.
+            box_words = [w for w in box_words if w not in doubtful]
+            values, unread = _placed_amounts(box_words)
             beginning = []
             if field_key.startswith("liability_"):
-                beginning = beginning_column_words(
-                    printed_words, label_bbox, placed.get(field_key, []))
+                beginning = beginning_column_words(printed_words, label_bbox, box_words)
             if beginning:
                 # The export holds one amount per liability, so a beginning
                 # balance must never be passed off as the ending one.
