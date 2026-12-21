@@ -271,3 +271,19 @@ def test_a_blank_name_never_returns_the_next_label(label):
     fields, _ = _extract_fields(
         _row(180, (36, "F Name, address, city, state, and ZIP code")) + _row(205, (36, label)), None)
     assert fields["partner_name"].value == ""
+
+
+@pytest.mark.parametrize("reference", ["(see attached)", "(see statement)", "(attached)"])
+def test_a_label_with_a_reference_in_brackets_is_not_a_name(reference):
+    """Spaced as in a real PDF, where both words sit within 30pt of the label."""
+    from extractor.orchestrator import _extract_fields
+    from tests.conftest import make_word
+    from tests.test_small_amounts import _row
+    words = _row(180, (36, "F Name, address, city, state, and ZIP code"))
+    words.append(make_word("Distributions", 36, 205, x1=80))
+    x = 82
+    for token in reference.split():
+        words.append(make_word(token, x, 205, x1=x + 14))
+        x += 16
+    fields, _ = _extract_fields(words, None)
+    assert fields["partner_name"].value == ""

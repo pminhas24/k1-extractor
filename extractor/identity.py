@@ -74,7 +74,7 @@ def _stands_alone(bbox: dict, printed_words: list) -> bool:
             return False
         if after and any(c.isalpha() for c in w["text"]) and not (
                 w["text"].startswith("(")
-                or w["text"].lower().strip(".,:") in _REFERENCE_WORDS):
+                or w["text"].lower().strip(".,:()") in _REFERENCE_WORDS):
             return False
     return True
 
