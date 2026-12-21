@@ -146,3 +146,44 @@ def test_a_page_number_right_under_the_last_label_is_not_read_as_its_amount():
         _row(740, (36, "Ending capital account")) + _row(752, (300, "2")), None)
     assert (fields["capital_ending"].value, fields["capital_ending"].confidence) == ("", "low")
     assert len([w for w in warnings if w.startswith("capital_ending:")]) == 1
+
+
+REFERENCES = ["STMT 1", "See Statement 3", "SEE STMT 2", "See attached schedule 12", "Note 5", "Form 8"]
+
+
+@pytest.mark.parametrize("text", REFERENCES)
+def test_a_statement_reference_is_not_an_amount_on_the_real_form(tmp_path, text):
+    result = extract_k1(_form_pdf(tmp_path, {"box_1": text, "box_9a": text}))
+    for key in ("box_1", "box_9a"):
+        assert _value(result, key) == ""
+        assert len(_warnings(result, key)) == 1
+
+
+@pytest.mark.parametrize("text", REFERENCES)
+@pytest.mark.parametrize("top,x", [(300, 300), (312, 46)])
+def test_a_statement_reference_is_not_an_amount_on_the_older_layout(text, top, x):
+    words = _row(300, (36, "Interest income")) + _row(top, (x, text))
+    fields, warnings = _extract_fields(words, None)
+    assert (fields["box_5"].value, fields["box_5"].confidence) == ("", "low")
+    assert len([w for w in warnings if w.startswith("box_5:")]) == 1
+
+
+@pytest.mark.parametrize("footer", ["Page 1", "Page 1 of 2", "Statement 1", "See Statement 3"])
+def test_a_footer_under_the_last_label_is_not_its_amount(footer):
+    fields, _ = _extract_fields(
+        _row(740, (36, "Ending capital account")) + _row(752, (300, footer)), None)
+    assert fields["capital_ending"].value == ""
+
+
+def test_a_clear_amount_beside_a_statement_reference_is_kept():
+    fields, _ = _extract_fields(
+        _row(300, (36, "Interest income"), (200, "STMT 1"), (400, "1,234")), None)
+    assert fields["box_5"].value == "1,234"
+
+
+def test_a_lone_small_number_far_below_the_last_code_is_flagged():
+    """Not on the page's last row, so it isn't the page number."""
+    words = (_row(300, (36, "Other information")) + _row(320, (46, "Z 12,000"))
+             + _row(380, (300, "9")) + _row(750, (36, "Test Tax Software")))
+    _, warnings = _extract_fields(words, None)
+    assert [w for w in warnings if w.startswith("box_20:") and "9" in w]

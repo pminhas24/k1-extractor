@@ -430,6 +430,7 @@ _BOX_NUMBER_TOKEN_RE = re.compile(r"^(?:[1-9]|1[0-9]|2[0-3])[a-c]?$", re.IGNOREC
 _SAME_LINE_TOLERANCE = 4.0   # value centre within this of the label centre = same line
 _BELOW_MAX = 20.0            # value box centre at most this far below its label centre
 _BOX_NUMBER_GAP = 25.0       # box number to its label; boxes 22-23 have a checkbox between
+_FOOTER_HEIGHT = 30.0        # a page number is at most this far above the last printed row
 _CODE_LINE_MAX_GAP = 30.0    # lines of a multi-code box are at most this far apart
 
 
@@ -527,18 +528,30 @@ def _is_page_number(word: dict, printed_words: list) -> bool:
 
 
 def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: dict,
-                           right_limit: float, own_number: str) -> list:
+                           right_limit: float, own_number: str, label_ids) -> list:
     """Those of a box's placed words that may be a box number after all.
 
-    A bare 1-23 is doubtful when text follows it further along the same line, or
-    when it equals the box's own number and the form doesn't print that number
-    in its usual place left of the label, or when it may be the page number."""
+    A bare 1-23 is doubtful when:
+    - text follows it further along the same line;
+    - text that isn't a label comes before it ("See Statement 3");
+    - it equals the box's own number and the form doesn't print that number in
+      its usual place left of the label;
+    - it may be the page number.
+    label_ids: id(word) of the form's own labels and box numbers."""
     own_number_seen = _box_number_before(printed_words, label_bbox) is not None
+
+    def follows_text(w):
+        return any(label_bbox["x0"] - 15 <= v["x0"] and v["x1"] <= w["x0"]
+                   and abs(v["top"] - w["top"]) < 3 and _has_letter(v["text"])
+                   and id(v) not in label_ids
+                   for v in printed_words)
+
     return [
         w for w in amount_words
         if "form_field" not in w and _is_small_number(w["text"]) and (
             (w["text"] == own_number and not own_number_seen)
             or _is_page_number(w, printed_words)
+            or follows_text(w)
             or any(v["x0"] > w["x1"] and v["x1"] <= right_limit + 1
                    and abs(v["top"] - w["top"]) < 3 and _has_letter(v["text"])
                    for v in printed_words))
@@ -654,14 +667,21 @@ def _amounts_without_code(line: str) -> list:
             if is_amount_word(t) and not (i and _is_small_number(t) and _has_letter(line))]
 
 
-def drop_page_numbers(section_words: list, label_bbox: dict) -> list:
-    """Remove bare small numbers that stand alone well below the rest of a
-    multi-code section. A section with no box after it runs to the end of the
-    pages, page numbers included."""
+def drop_page_numbers(section_words: list, label_bbox: dict, printed_words: list) -> list:
+    """Remove bare small numbers that stand alone at the foot of a page, well
+    below the rest of a multi-code section. A section with no box after it runs
+    to the end of the pages, page numbers included."""
+    def at_page_foot(word):
+        page_start = _doctop(word) - word["top"]
+        lowest = max(w["top"] for w in printed_words
+                     if abs(_doctop(w) - w["top"] - page_start) < 1)
+        return word["top"] >= lowest - _FOOTER_HEIGHT
+
     kept, last = [], _mid(label_bbox)
     for w in sorted(section_words, key=_mid):
         alone = not any(v is not w and abs(_mid(v) - _mid(w)) < 4 for v in section_words)
-        if alone and _is_small_number(w["text"]) and _mid(w) - last > _CODE_LINE_MAX_GAP:
+        if (alone and _is_small_number(w["text"]) and _mid(w) - last > _CODE_LINE_MAX_GAP
+                and at_page_foot(w)):
             continue
         kept.append(w)
         last = _mid(w)

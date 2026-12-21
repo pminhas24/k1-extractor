@@ -188,7 +188,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and id(w) not in structural_ids
             ]
             if section_end == float("inf"):
-                section_words = drop_page_numbers(section_words, label_bbox)
+                section_words = drop_page_numbers(section_words, label_bbox, printed_words)
             claimed_ids.update(id(w) for w in section_words)
             codes, orphans = extract_multi_code_section(section_words)
             fields[field_key] = [
@@ -215,12 +215,13 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             box_words = placed.get(field_key, [])
             doubtful = doubtful_small_numbers(
                 box_words, printed_words, label_bbox, right_limits[field_key],
-                own_number=field_key.removeprefix("box_"))
+                own_number=field_key.removeprefix("box_"), label_ids=structural_ids)
             if doubtful and len(doubtful) == len(box_words):
                 fields[field_key] = FieldValue(value="", confidence="low")
                 warnings.append(
                     f"{field_key}: found {', '.join(w['text'] for w in doubtful)}, which could "
-                    f"be an amount or a box number. Check the PDF and enter it by hand."
+                    f"be an amount, a box number or a statement number. Check the PDF "
+                    f"and enter it by hand."
                 )
                 continue
             # Next to a clear amount, a doubtful number is the box number.
