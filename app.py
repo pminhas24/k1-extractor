@@ -73,7 +73,7 @@ def _result_to_dict(result) -> dict:
     for key, fv in result.fields.items():
         if isinstance(fv, list):
             fields[key] = [
-                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": False}
+                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": mc.corrected}
                 for mc in fv
             ]
         else:
@@ -104,7 +104,8 @@ def _dict_to_result(d: dict):
     for key, fv in d["fields"].items():
         if isinstance(fv, list):
             fields[key] = [
-                MultiCodeField(code=mc["code"], value=mc["value"], confidence=mc["confidence"])
+                MultiCodeField(code=mc["code"], value=mc["value"], confidence=mc["confidence"],
+                               corrected=mc.get("corrected", False))
                 for mc in fv
             ]
         else:

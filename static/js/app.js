@@ -36,7 +36,7 @@ function renderFileList() {
 }
 
 function addFiles(files) {
-  const pdfs = Array.from(files).filter(f => f.name.endsWith('.pdf'));
+  const pdfs = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.pdf'));
   selectedFiles = [...selectedFiles, ...pdfs];
   renderFileList();
 }

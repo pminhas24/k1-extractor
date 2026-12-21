@@ -72,3 +72,38 @@ def test_preview_cell_for_a_corrected_value_is_not_amber():
         js = f.read()
     assert "fv.corrected" in js
     assert "corrected: 'Corrected by hand'" in js
+
+
+def _partner_row(client, label):
+    wb = load_workbook(io.BytesIO(client.get("/export").data))
+    return next(row for row in wb["Test Partner Alpha"].iter_rows(min_row=2)
+                if str(row[0].value).strip() == label)
+
+
+def _is_amber(cell):
+    return cell.fill.fgColor.rgb.endswith("FFD966")
+
+
+def test_corrected_cell_is_not_amber_on_the_partner_sheet(client):
+    _seed([ITEM_G_WARNING])
+    assert _is_amber(_partner_row(client, "Partner Type")[1])
+    client.post("/edit", json={"file_id": "f1", "field_key": "partner_type",
+                               "value": "Limited partner or other LLC member"})
+    row = _partner_row(client, "Partner Type")
+    assert row[2].value == "Corrected by hand"
+    assert not _is_amber(row[1])
+
+
+def test_only_the_corrected_code_loses_its_amber_on_the_partner_sheet(client):
+    from app import _sessions
+    _seed([])
+    _sessions["test-session"]["results"]["f1"]["fields"]["box_20"] = [
+        {"code": "Z", "value": "12,000", "confidence": "low", "corrected": False},
+        {"code": "AH", "value": "3,500", "confidence": "low", "corrected": False},
+    ]
+    client.post("/edit", json={"file_id": "f1", "field_key": "box_20", "code": "Z",
+                               "value": "13,000"})
+    z = _partner_row(client, "Box 20: Other Information Code Z")
+    ah = _partner_row(client, "Box 20: Other Information Code AH")
+    assert (z[1].value, z[2].value, _is_amber(z[1])) == (13000, "Corrected by hand", False)
+    assert (ah[1].value, ah[2].value, _is_amber(ah[1])) == (3500, "Low (check)", True)

@@ -363,7 +363,7 @@ Use these sheets when you need to look up a specific partner's full detail, rath
 
 The **Confidence** column labels every value: **High**, **Low (check)**, **Not found**, **Not calibrated** (no calibration file, so the position wasn't checked), or **Corrected by hand** (you typed it in on the Preview screen).
 
-Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF.
+Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF. A value you corrected on the Preview screen is no longer amber.
 
 ### The "Warnings" Sheet
 

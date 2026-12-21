@@ -336,7 +336,7 @@ One sheet per partner, named by `result.partner_name` (or filename fallback), tr
 
 **Multi-code boxes:** Each code gets its own row labeled with the box's display name and code, e.g. `"  Box 20: Other Information Code Z"`.
 
-**Amber highlighting:** `FieldValue.confidence == "low"` → value cell gets `_AMBER` fill. Not-found fields show `"—"` with no fill.
+**Amber highlighting:** confidence `"low"` and not corrected by hand → value cell gets `_AMBER` fill, for single values and for each code. Not-found fields show `"—"` with no fill.
 
 ### Last Sheet — Warnings
 

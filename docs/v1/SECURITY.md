@@ -235,5 +235,5 @@ Work through this checklist top to bottom before running `git push`.
 - [ ] **`app.secret_key` is not hardcoded** — confirm `app.py` line 17 reads `os.environ.get("FLASK_SECRET", os.urandom(24))` and there is no string literal secret.
 - [ ] **`debug=False` in `app.run()`** — confirm `app.run(port=5000, debug=False)` in `app.py` line 219.
 - [ ] **`.claude/` is excluded** — confirm `.claude/` is in `.gitignore` and not staged.
-- [ ] **Run the full test suite** — `pytest -v` should show all 51 tests passing before push.
+- [ ] **Run the full test suite** — `python -m pytest tests/ -v` should show every test passing before push.
 - [ ] **Check `git diff --staged`** — do a final review of exactly what is about to be committed.

@@ -88,8 +88,18 @@ _CONFIDENCE_LABELS = {
 }
 
 
-def _confidence_label(confidence: str) -> str:
-    return _CONFIDENCE_LABELS.get(confidence, confidence)
+def _confidence_label(field_val) -> str:
+    """Label for one FieldValue or MultiCodeField (None when the field is missing)."""
+    if field_val is None:
+        return _CONFIDENCE_LABELS["not_found"]
+    if field_val.corrected:
+        return "Corrected by hand"
+    return _CONFIDENCE_LABELS.get(field_val.confidence, field_val.confidence)
+
+
+def _needs_check(field_val) -> bool:
+    """Low confidence and not yet corrected by a person: shown amber."""
+    return field_val is not None and field_val.confidence == "low" and not field_val.corrected
 
 
 def _build_analysis_sheet(ws, results):
@@ -188,21 +198,16 @@ def _build_partner_sheet(ws, result):
             if isinstance(fv, list):
                 for mc in fv:
                     label = f"  {defn['display_name']} Code {mc.code}"
-                    _append(ws, [label, mc.value, _confidence_label(mc.confidence)])
+                    _append(ws, [label, mc.value, _confidence_label(mc)])
                     _write_amount(ws[ws.max_row][1], mc.value)
-                    if mc.confidence == "low":
+                    if _needs_check(mc):
                         ws[ws.max_row][1].fill = _AMBER
             else:
                 display = _field_display(fv)
-                if isinstance(fv, FieldValue) and fv.corrected:
-                    label = "Corrected by hand"
-                else:
-                    label = _confidence_label(
-                        fv.confidence if isinstance(fv, FieldValue) else "not_found")
-                _append(ws, [defn["display_name"], display, label])
+                _append(ws, [defn["display_name"], display, _confidence_label(fv)])
                 if key not in _TEXT_FIELD_KEYS:
                     _write_amount(ws[ws.max_row][1], display)
-                if isinstance(fv, FieldValue) and fv.confidence == "low":
+                if _needs_check(fv):
                     ws[ws.max_row][1].fill = _AMBER
 
 

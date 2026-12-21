@@ -15,6 +15,7 @@ class MultiCodeField:
     value: str
     confidence: str
     page: int = 0
+    corrected: bool = False
 
 
 @dataclass
