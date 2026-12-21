@@ -52,6 +52,7 @@ def find_label_position(words: list, label: str) -> dict | None:
 
 def find_value_right(
     words: list, label_bbox: dict, value_type: str = "amount", exclude_word_ids=None,
+    right_limit: float = float("inf"),
 ) -> str:
     """Return the value to the right of label_bbox.
 
@@ -82,6 +83,9 @@ def find_value_right(
     OTHER fields' labels (e.g. a neighbouring box's label sitting on the same
     row in a two-column layout). Excluded from text-value candidates so a
     label from box N+1 can't be read as part of box N's free-text answer.
+
+    right_limit: x where the next column starts (see column_right_limits); a
+    text answer never reaches past it.
     """
     label_mid_y = (label_bbox["top"] + label_bbox["bottom"]) / 2
 
@@ -125,7 +129,7 @@ def find_value_right(
     exclude_word_ids = exclude_word_ids or frozenset()
     candidates = [
         w for w in words
-        if w["x0"] > label_bbox["x1"]
+        if label_bbox["x1"] < w["x0"] < right_limit
         and abs((w["top"] + w["bottom"]) / 2 - label_mid_y) < _V_TOLERANCE
         and not _BOX_NUM_RE.match(w["text"])
         and id(w) not in exclude_word_ids
@@ -322,15 +326,19 @@ def find_all_label_positions(words: list, label: str) -> list:
     return found
 
 
-def _follows_box_number(words: list, bbox: dict) -> bool:
-    """True when a box-number token ("15", "9a") sits just left of the label on its line."""
+def _box_number_before(words: list, bbox: dict) -> dict | None:
+    """The box-number token ("15", "9a") just left of the label on its line, if any."""
     first = bbox["words"][0]
-    return any(
-        _BOX_NUMBER_TOKEN_RE.match(w["text"])
+    return next((
+        w for w in words
+        if _BOX_NUMBER_TOKEN_RE.match(w["text"])
         and 0 <= first["x0"] - w["x1"] <= 25
         and abs(w["top"] - first["top"]) < 3
-        for w in words
-    )
+    ), None)
+
+
+def _follows_box_number(words: list, bbox: dict) -> bool:
+    return _box_number_before(words, bbox) is not None
 
 
 def find_field_label(words: list, field_def: dict) -> dict | None:
@@ -388,13 +396,21 @@ def box_number_tokens(words: list) -> list:
 
 
 def column_right_limits(words: list, label_bboxes: dict) -> dict:
-    """For each found label, the x where the next column to its right starts.
+    """For each found label, the x where the next Part III column to its right starts.
 
-    Column starts are other labels' left edges and box-number tokens that sit
-    just left of a word on their line (the "14" before "Self-employment ...").
+    Only the numbered boxes start a column: the box_* labels and the box number
+    printed just left of each one (the "14" before "Self-employment ..."). Other
+    labels and stray numbers (an Item J "20 %") share the left half of the form
+    with the capital account and liabilities and must not cut those off.
     No column to the right gives float("inf")."""
-    starts = [bb["x0"] for bb in label_bboxes.values() if bb is not None]
-    starts += [w["x0"] for w in box_number_tokens(words)]
+    starts = []
+    for key, bb in label_bboxes.items():
+        if bb is None or not key.startswith("box_"):
+            continue
+        starts.append(bb["x0"])
+        number = _box_number_before(words, bb)
+        if number is not None:
+            starts.append(number["x0"])
     limits = {}
     for key, bb in label_bboxes.items():
         if bb is None:

@@ -191,6 +191,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             raw_value = find_value_right(
                 all_words, label_bbox, value_type=value_type,
                 exclude_word_ids=other_label_word_ids,
+                right_limit=right_limits[field_key],
             )
         else:
             raw_value = find_value_below(all_words, label_bbox)

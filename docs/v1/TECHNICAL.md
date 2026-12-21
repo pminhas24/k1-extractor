@@ -133,9 +133,9 @@ Converts both the target label and the word list to lowercase, normalizes Unicod
 
 On the 2025 IRS form each amount is printed in a field box just **below** its label (about 11 pt lower), and Part III has two columns side by side. Every amount word is given to exactly one label:
 
-1. **Column:** only labels whose column holds the word count. A label's column runs from its left edge to the next column start on its right: another label's left edge, or a box-number token printed before a label (the "14" before "Self-employment earnings (loss)"). `column_right_limits()` computes this.
+1. **Column:** only labels whose column holds the word count. A label's column runs from its left edge to the next column start on its right: the left edge of a `box_*` label, or the box number printed just left of one (the "14" before "Self-employment earnings (loss)"). Nothing else starts a column: not other labels, and not stray numbers such as an Item J `20 %`, so the capital account and liabilities keep their full width. `column_right_limits()` computes this.
 2. **Owner:** the label on the same line to the word's left (centres within 4 pt), or else the nearest label above it whose centre is 4–20 pt higher.
-3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Amount words that fit no label are left unplaced.
+3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Item K1 liabilities work the same way: an ending amount alone is read, but beginning and ending amounts together are left blank with a warning. Amount words that fit no label are left unplaced.
 
 Label words ("179" in "Section 179 deduction"), box numbers 1–23 and check marks are never amounts. Since each word has one owner, the old "same amount in adjacent boxes" dedup pass is gone, so Box 1 and Box 14 can share an amount.
 
@@ -145,7 +145,7 @@ When a label's text appears more than once (on the 2025 form "Credits" is also i
 
 **`find_value_right(words, label_bbox)`** — text fields
 
-Text fields (EINs, entity type, names) use the same-line search: words strictly to the right of `label_bbox.x1` on the nearest row, joined left to right, excluding bare box-number tokens and words that belong to other fields' labels. (Its older amount mode is kept for compatibility but no longer used by the orchestrator.)
+Text fields (EINs, entity type, names) use the same-line search: words strictly to the right of `label_bbox.x1` on the nearest row, joined left to right, excluding bare box-number tokens and words that belong to other fields' labels. The same column limit applies, so a Part III amount can't be read as the partnership EIN. (Its older amount mode is kept for compatibility but no longer used by the orchestrator.)
 
 **`find_value_below(words, label_bbox)`**
 

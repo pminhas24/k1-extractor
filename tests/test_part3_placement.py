@@ -223,3 +223,63 @@ def test_placement_tolerates_viewer_text_offsets(tmp_path, monkeypatch, shift):
     assert _value(result, "box_14") == [("A", "1,414")]
     assert _value(result, "box_20") == [("Z", "2,020")]
     assert _value(result, "box_6a") == "" and _value(result, "box_9c") == ""
+
+
+# ---------------------------------------------------------------- column limits
+# Only Part III boxes start a column. Item J percentages ("20" before a "%") and
+# the item A label "employer identification number" used to count as column
+# starts, which blanked the capital account and the liabilities.
+
+CAPITAL = {
+    "capital_beginning": "20,000", "capital_contributions": "5,000",
+    "capital_net_income": "31,950", "capital_other": "100",
+    "capital_withdrawals": "7,500", "capital_ending": "49,550",
+}
+LIABILITY_ROWS = {   # (top, bottom) of each Item K1 row's field boxes
+    "liability_nonrecourse": (528, 540),
+    "liability_qualified_nonrecourse": (552, 564),
+    "liability_recourse": (564, 576),
+}
+
+
+def _text_in_box(x_right, top, bottom, text, size=10):
+    """A "text" entry for form_2025_ops: right-aligned at x_right in a field box."""
+    x = round(x_right - 2 - gen._helv_width(text, size), 2)
+    return (x, round(gen.FORM_H - gen._baseline_for(top, bottom, size), 2), size, text)
+
+
+@pytest.mark.parametrize("percent", ["5", "20", "50"])
+def test_item_j_percentages_do_not_blank_the_capital_account(tmp_path, percent):
+    item_j = [_text_in_box(x_right, top, top + 12, percent, size=8)
+              for top in (444, 456, 468) for x_right in (180, 288)]
+    result = extract_k1(_form_pdf(tmp_path, {**CAPITAL, "text": item_j}))
+    assert {k: _value(result, k) for k in CAPITAL} == CAPITAL
+
+
+def test_liabilities_with_only_an_ending_amount_are_read(tmp_path):
+    amounts = dict(zip(LIABILITY_ROWS, ["11,000", "22,000", "33,000"]))
+    text = [_text_in_box(302.4, *LIABILITY_ROWS[k], v) for k, v in amounts.items()]
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    assert {k: _value(result, k) for k in amounts} == amounts
+    assert not [w for w in result.warnings if w.startswith("liability_")]
+
+
+def test_liabilities_with_beginning_and_ending_amounts_are_blank_with_a_warning(tmp_path):
+    text = []
+    for i, row in enumerate(LIABILITY_ROWS.values()):
+        text.append(_text_in_box(215.2, *row, f"{i + 1},100"))
+        text.append(_text_in_box(302.4, *row, f"{i + 1},900"))
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    for i, key in enumerate(LIABILITY_ROWS):
+        assert _value(result, key) == "", key
+        assert result.fields[key].confidence == "low", key
+        warnings = _warnings(result, key)
+        assert len(warnings) == 1, key
+        assert f"{i + 1},100" in warnings[0] and f"{i + 1},900" in warnings[0]
+
+
+def test_a_blank_partnership_ein_does_not_pick_up_box_4a(tmp_path):
+    """Box 4a sits level with the item A label, one column over."""
+    result = extract_k1(_form_pdf(tmp_path, {"box_4a": "4,444"}))
+    assert result.partnership_ein == ""
+    assert _value(result, "box_4a") == "4,444"
