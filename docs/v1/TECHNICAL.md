@@ -12,17 +12,23 @@ K-1 Extractor is a local-only Flask web app that:
 3. Lets the accountant preview results, review low-confidence values (highlighted amber), and inline-edit corrections
 4. Exports a structured Excel workbook with a wide analysis view, per-partner drill-down sheets, a summary, and a warnings log
 
-Everything runs on `localhost:5000`. No data leaves the machine. No internet connection required after the one-time `pip install`.
+Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy). No data leaves the machine. It ships two ways:
+
+- **Windows app:** a single-file `K1Extractor.exe` built with PyInstaller from `k1_extractor.spec`. No Python or internet needed. CI builds it on every push and pull request (see Section 7, "Packaging as a .exe").
+- **From source:** `pip install -r requirements.txt` once, then `python app.py`. No internet needed after that.
 
 ---
 
 ## 2. Full File/Folder Map
 
 ```
-data-acc/
-├── app.py                         Flask entry point: routes, session store, browser auto-open
+k1-extractor/
+├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
+├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
 ├── requirements.txt               Pinned dependencies: flask, pdfplumber, openpyxl, pytest
+├── README.md                      Short overview, quick start, test and build commands
+├── .github/workflows/ci.yml       CI: runs the tests, builds K1Extractor.exe as an artifact
 │
 ├── config/
 │   └── .gitkeep                   Placeholder; bounds_YYYY.json files live here (not committed)
@@ -33,9 +39,10 @@ data-acc/
 │   ├── field_map.py               Master field definitions: IRS label text, display name, search direction, section
 │   ├── fingerprint.py             Pass 1: detects vendor software and tax year from first-page text
 │   ├── page_grouper.py            Pass 2: groups PDF pages into partner units (main + continuation pages)
-│   ├── field_extractor.py         Pass 3: label-driven value extraction with two-pass right/below search
+│   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
+│   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
 │   ├── coordinate_validator.py    Pass 4: checks label coordinates against calibrated bounds, assigns confidence
-│   └── orchestrator.py            Ties all 4 passes into extract_k1(pdf_path) → ExtractionResult
+│   └── orchestrator.py            Ties all 4 passes into extract_all_k1s(pdf_path) → [ExtractionResult, ...]
 │
 ├── excel/
 │   ├── __init__.py                Empty package marker
@@ -50,17 +57,27 @@ data-acc/
 │
 ├── tests/
 │   ├── conftest.py                make_word() helper + shared word-list fixtures
+│   ├── pdfs/                      Synthetic fixture PDFs + generate_fixtures.py (stdlib-only generator)
+│   ├── test_e2e_fixtures.py       Real fixture PDFs through the real extractor, exact values
+│   ├── test_multi_partner.py      Multi-partner PDFs: one result per partner, routes and Excel
+│   ├── test_multi_code_extraction.py  Boxes 11/13/14/15/17/18/19/20 code/value pairs, section bounding
+│   ├── test_partner_type_item_g.py    2025 Item G checkboxes, including the IRS form in tests/pdfs/
+│   ├── test_not_calibrated.py     "Not calibrated" labelling in results, app and Excel
+│   ├── test_zero_value_bug.py     Zero values are never treated as missing
+│   ├── test_calibrate.py          calibrate.py produces usable bounds
+│   ├── test_port_selection.py     Free-port fallback
 │   ├── test_models.py             FieldValue, MultiCodeField, ExtractionResult dataclass assertions
 │   ├── test_field_map.py          Validates all 40+ field keys exist with required metadata
 │   ├── test_fingerprint.py        Vendor detection and tax year regex tests
 │   ├── test_page_grouper.py       Page grouping logic: header detection, continuation attachment
 │   ├── test_field_extractor.py    Label position, right/below value search, Box 20 code extraction
 │   ├── test_coordinate_validator.py  Bounds loading, within/outside/missing field validation
-│   ├── test_orchestrator.py       End-to-end extract_k1() with mocked pdfplumber
+│   ├── test_orchestrator.py       extract_k1() with mocked pdfplumber, calibrated and uncalibrated
 │   ├── test_workbook_builder.py   Sheet presence, row counts, cell values, warning log
 │   └── test_routes.py             Flask route integration tests (upload, status, edit, export)
 │
 └── docs/
+    ├── v1/                        USER_GUIDE.md, TECHNICAL.md (this file), SECURITY.md
     └── superpowers/
         ├── specs/2026-05-30-k1-extractor-design.md   Original design spec
         └── plans/2026-05-30-k1-extractor.md          TDD implementation plan
@@ -72,7 +89,7 @@ data-acc/
 
 ### The 4-Pass Pipeline
 
-Orchestrated by `extract_k1()` in `extractor/orchestrator.py`. Each call processes one PDF and returns one `ExtractionResult`. The function never raises — all errors are caught and surfaced in `ExtractionResult.errors`.
+Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call processes one PDF and returns **one `ExtractionResult` per partner** (per page group), always at least one. `extract_k1()` keeps the original single-result contract and returns the first. Neither function raises — errors are caught per partner and surfaced in `ExtractionResult.errors`, so one bad partner never drops the others.
 
 #### Pass 1 — Document Fingerprinting (`extractor/fingerprint.py`)
 
@@ -102,7 +119,7 @@ Orchestrated by `extract_k1()` in `extractor/orchestrator.py`. Each call process
 
 **Output:** A list of `PageGroup` named tuples. Each has `main_page_index`, `continuation_page_indices`, `partner_ein`, and `partner_name` (the latter two are rough pass-1-style extractions, not the precise field extraction values — they are used only by the grouper for association logic).
 
-**Current limitation:** The orchestrator always takes `groups[0]` — one PDF = one partner. Multi-partner PDFs are not supported.
+**Multi-partner PDFs are supported.** The orchestrator extracts every group, and each partner's fields are read only from that partner's own pages (no cross-partner label bleed). In the app, a single-partner file keeps its upload id as the result key; a multi-partner file gets `fid:1`, `fid:2`, … so each row can be edited on its own, and `/status` shows the worst status among that file's partners (error > warning > done).
 
 #### Pass 3 — Label-Driven Field Extraction (`extractor/field_extractor.py`)
 
@@ -117,7 +134,7 @@ Converts both the target label and the word list to lowercase, normalizes Unicod
 Most K-1 fields have their value to the right of the label (e.g., Box 1, Box 5). However, the IRS form layout renders the value in a form field cell that sits a few points below the printed label text. This two-pass design handles both form-field values and inline text answers:
 
 - **Pass 1 (form-field amounts):** Finds words to the right of `label_bbox.x0` whose vertical center is between 0.5 and 10.0 points from the label center. Must match `_AMOUNT_RE` and not match `_BOX_NUM_RE`. The 0.5 lower bound excludes the label words themselves (which have y_diff ≈ 0). The 10.0 upper bound keeps us below the ~11–18 pt distance to the next box's value row. Sorted by proximity so the closest value wins. Returns immediately if any candidate found.
-- **Pass 2 (same-line text):** Finds words strictly to the right of `label_bbox.x1` within ±12pt vertical tolerance. Must contain at least one digit (filters label words and dot leaders). Excludes bare box-number tokens like `"14"`, `"9a"` that appear as the right-column label number on the IRS two-column layout. Returns the leftmost candidate.
+- **Pass 2 (same-line):** Finds words strictly to the right of `label_bbox.x1` within ±12pt vertical tolerance. For amount fields only dollar-amount-shaped words qualify and the leftmost wins. For text fields (EINs, entity type, names) the words on the nearest row are joined left to right, excluding bare box-number tokens and words that belong to other fields' labels.
 
 **`_AMOUNT_RE` pattern:**
 ```
@@ -128,7 +145,7 @@ Most K-1 fields have their value to the right of the label (e.g., Box 1, Box 5).
 
 Critically, this requires thousand-separator commas for numbers ≥ 1,000. This rejects bare section-number strings like `"179"`, `"1250"`, `"1231"` that appear in IRS label text on adjacent rows, which was a real source of false positives before this pattern was tightened.
 
-**`_BOX_NUM_RE` pattern:** `^\d{1,2}[a-c]?$` — matches tokens like `"1"`, `"9a"`, `"14"`. These are the IRS box-number references that appear in the right-column label area and must never be returned as values.
+**`_BOX_NUM_RE` pattern:** `^(?:[1-9]|1[0-9]|20)[a-c]?$` — matches tokens like `"1"`, `"9a"`, `"14"`. These are the IRS box-number references that appear in the right-column label area and must never be returned as values. It deliberately does not match `"0"`, so a real zero-dollar value is never mistaken for a box number.
 
 **Dollar-amount validation in orchestrator:** After `find_value_right` returns a raw value, the orchestrator applies `_DOLLAR_VALUE_RE = re.compile(r'^\(?\$?[\d,]+\.?\d*\)?$')` to numeric (non-identity) fields. Values that don't match are set to `not_found`. This is a second filter that catches label fragments that slip through `_AMOUNT_RE`.
 
@@ -136,9 +153,22 @@ Critically, this requires thousand-separator commas for numbers ≥ 1,000. This 
 
 Used for fields where the value appears below the label: `partnership_name`, `partner_name`, `partner_ein`. Finds all words below `label_bbox.bottom` that are horizontally within ±15 points of the label's x0/x1 span. Takes the nearest-top cluster (within 3pt tolerance for same-line grouping), sorts left-to-right, and joins with spaces.
 
-**`extract_box_20_codes(section_words)`**
+**`extract_multi_code_pairs(section_words)`**
 
-Box 20 is unique — it contains multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_BOX20_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts. The orchestrator wraps these into `MultiCodeField` objects with `confidence="high"`.
+Boxes 11, 13, 14, 15, 17, 18, 19 and 20 contain multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts, which the orchestrator wraps into `MultiCodeField` objects. Each section is bounded from its own label down to the next label found anywhere on the page, so one box's codes never leak into the next box.
+
+**Item G — partner type on the 2025 form (`read_item_g`, `checkboxes.py`)**
+
+On the 2025 K-1 the general/limited partner question is Item G, answered with two checkboxes ("General partner or LLC member-manager" / "Limited partner or other LLC member"), so there is no text value to read. `extractor/checkboxes.py` collects checkbox evidence per page using pdfplumber only: checkbox form-field widgets and their on/off appearance state, small drawn squares (filled dark = checked), check glyphs (`X`, `✓`, ZapfDingbats/Wingdings characters) and short strokes drawn inside a box. `read_item_g()` finds the Item G row, looks just left of each option's text, and returns:
+
+| Evidence | Result |
+|---|---|
+| Exactly one box marked | That option's text, with normal confidence |
+| Neither box marked | Empty value, confidence `low`, warning "neither checkbox is marked" |
+| Both boxes marked | Empty value, confidence `low`, warning "both checkboxes appear marked" |
+| No boxes or marks found | Empty value, confidence `low`, warning "could not be read reliably" |
+
+It never guesses. A plain `X` character only counts as a mark when it sits inside a box, so letters in nearby words can't tick a box. When the page has no Item G row (older layouts), `partner_type` falls back to the old `"H General partner or LLC"` text label kept in `legacy_labels`.
 
 **Deduplication pass (orchestrator):**
 
@@ -154,16 +184,19 @@ After all fields are extracted, the orchestrator runs a dedup check over consecu
 
 `load_bounds(tax_year, config_dir)` reads `config/bounds_{tax_year}.json`. Returns `None` if the file does not exist.
 
-**No-calibration fallback:** When `bounds is None`, the orchestrator sets `confidence = "high"` for all extracted values and sets `calibrated = False` on the `ExtractionResult`. No `low_confidence` warnings are emitted. The Summary sheet shows a note row explaining that no calibration file was found.
+**No-calibration fallback:** When `bounds is None`, nothing has been position-checked. Found values are labelled `confidence = "not_calibrated"` (not `"high"`), `not_found` and `low` stay as they are, and `calibrated = False` is set on the `ExtractionResult` and kept through `/preview` so `/export` can label it. No `low_confidence` warnings are emitted. The app shows a "Not calibrated" banner, and the Excel Summary sheet starts with a "Not calibrated" note.
 
 **Warning semantics (as of the current codebase):**
-- `not_found` fields → stored in `FieldValue.confidence`, never added to `warnings` list
+- `not_found` fields → stored in `FieldValue.confidence`; only the identity fields (partnership/partner name and EIN, partner type, entity type) also add `"not_found: {field_key} (expected on every K-1)"`
 - `low_confidence` fields → added as `"low_confidence: {field_key}"` to `warnings` list (only when bounds exist and value was extracted)
+- Item G that can't be decided → `"partner_type: Item G ..."` with a plain-language instruction
 - `deduplicated` fields → silently cleared, removed from warnings list
+
+Warnings are listed in the app under the preview table ("Check these by hand") and on the Excel Warnings sheet.
 
 ### How `field_map.py` Works
 
-Each entry in `FIELD_MAP` is a dict with four keys:
+Each entry in `FIELD_MAP` is a dict with these keys:
 
 | Key | Type | Purpose |
 |---|---|---|
@@ -171,7 +204,8 @@ Each entry in `FIELD_MAP` is a dict with four keys:
 | `display_name` | str | Human-readable column header used in Excel sheets |
 | `section` | str | IRS section grouping (must be in `SECTIONS_ORDER`) |
 | `search_direction` | str | `"right"` or `"below"` — which search function to call |
-| `multi_code` | bool | Optional; `True` for Box 20 and other multi-entry fields |
+| `multi_code` | bool | Optional; `True` for boxes 11, 13, 14, 15, 17, 18, 19, 20 |
+| `legacy_labels` | list | Optional; older label texts tried when `label` isn't found (e.g. Item H for partner type) |
 
 `BOX_20_CODES` maps letter codes (`"Z"`, `"AH"`, etc.) to their IRS description strings. Not currently used in extraction logic — it's a reference dictionary for potential future use in the Warnings sheet or UI tooltips.
 
@@ -190,7 +224,7 @@ Example: `python calibrate.py samples/2024 2024`
 **What it does:**
 1. Finds all PDFs in `samples_dir`.
 2. For each PDF, runs Pass 2 (page grouping) and collects all words from the first group.
-3. For each field in `FIELD_MAP`, calls `find_label_position()` to get the label's bounding box.
+3. For each field in `FIELD_MAP`, calls `find_field_label()` (the label, then any `legacy_labels`) to get the label's bounding box.
 4. Accumulates all x0 and top values across all sample PDFs.
 5. Computes the min/max range across samples, then pads by ±20 points.
 6. Writes `config/bounds_{tax_year}.json`.
@@ -222,8 +256,8 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 | `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to `tempfile.mkdtemp()` |
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
-| `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects) |
-| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"]}` | — | Updates `result["fields"][field_key]["value"]` in session; sets `corrected: true`; returns `{"ok": true}` |
+| `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated` |
+| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added). Unknown `file_id` or `field_key` → 404 |
 | `GET /export` | — | — | Streams `k1_export.xlsx` as `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` attachment |
 
 **Session state flow:**
@@ -254,7 +288,7 @@ Wide analytical view: one row per partner, one column per field.
 
 **Row fill:** Entire row colored green (clean), amber (any warnings), or red (any errors). Row 1 is bold header, no fill.
 
-**Multi-code fields (Box 20):** Rendered as a single cell, semicolon-delimited: `"Z=12,000; AH=3,500"`.
+**Multi-code fields (boxes 11, 13, 14, 15, 17, 18, 19, 20):** Rendered as a single cell, semicolon-delimited: `"Z=12,000; AH=3,500"`.
 
 **Not-found fields:** Displayed as `"—"`.
 
@@ -266,21 +300,21 @@ One row per partner. Columns: Partner Name, Partner EIN, Partnership Name, Tax Y
 
 **Row fill:** Same green/amber/red logic as Analysis.
 
-**Calibration note row:** When `calibrated = False` for all results, row 1 is a merged A1:F1 italic note: `"Note: Running without calibration file — all extracted values shown as high confidence..."`. The header and data rows start at row 2.
+**Calibration note row:** When any result is uncalibrated, row 1 is a merged A1:F1 italic note starting `"Not calibrated: there is no calibration file for this tax year..."`. The header and data rows start at row 2.
 
 **Note on `calibrated` detection in `build_workbook()`:**
 ```python
 calibrated = not results or all(getattr(r, "calibrated", True) for r in results)
 ```
-Shows the note only when all results are uncalibrated (or results is empty).
+Shows the note when any result is uncalibrated.
 
 ### Sheets 3 to N — Per-Partner Drill-Down
 
 One sheet per partner, named by `result.partner_name` (or filename fallback), truncated to 28 chars to leave room for dedup suffix (Excel's sheet name limit is 31 chars). Duplicate names get ` (1)`, ` (2)` suffixes. `_INVALID_SHEET_RE` strips characters Excel prohibits (`[\\/:?*\[\]]`).
 
-**Layout:** Two columns: Field, Value. Sections render as bold section-header rows (e.g., `── Income / Loss ──`). Each field in a section is one row.
+**Layout:** Three columns: Field, Value, Confidence. Sections render as bold section-header rows (e.g., `── Income / Loss ──`). Each field in a section is one row. Confidence reads High, Low (check), Not found, Not calibrated, or Corrected by hand.
 
-**Box 20:** Each code gets its own row labeled `"  Box 20 Code Z"`, `"  Box 20 Code AH"`, etc.
+**Multi-code boxes:** Each code gets its own row labeled with the box's display name and code, e.g. `"  Box 20: Other Information Code Z"`.
 
 **Amber highlighting:** `FieldValue.confidence == "low"` → value cell gets `_AMBER` fill. Not-found fields show `"—"` with no fill.
 
@@ -308,9 +342,9 @@ _RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
 
 **PDF type:** Works only on digitally generated PDFs (Drake, UltraTax, ProConnect, Lacerte, GoSystem). Scanned/image PDFs return blank fields because pdfplumber cannot extract text from images.
 
-**One partner per PDF:** The orchestrator uses `groups[0]` only. A PDF containing multiple partners' K-1s will extract only the first. This is intentional for the current use case (one K-1 per file from a tax software export).
+**Temp files:** Each upload goes to its own `tempfile.mkdtemp()` directory. The previous batch's directories are removed on the next upload or Start Over, but the last batch stays in the OS temp folder after the app is closed.
 
-**No temp file cleanup:** `tempfile.mkdtemp()` creates a new directory per upload but there is no cleanup call. On long-running use, temp directories accumulate. Manual cleanup via OS temp folder is required.
+**Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something other than a widget, a drawn box, a check glyph or strokes inside the box, is reported as "could not be read reliably" rather than guessed.
 
 **In-memory sessions:** All session data lives in the `_sessions` module dict. Restarting the server loses all in-progress work. The downloaded Excel is the only persistent artifact.
 
@@ -318,7 +352,7 @@ _RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
 
 **Calibration coverage:** Coordinate bounds are vendor-agnostic (marked `"vendor": "generic"` in the output JSON). A label that appears at a different position in UltraTax vs. Drake may trigger false `low_confidence` warnings even when the value is correct. More calibration samples → more accurate bounds.
 
-**Box 20 continuation pages:** The Box 20 extractor uses `doctop` (document-level y-coordinate) to slice words below the "Other information" label. This works correctly for multi-page PDFs. If the Box 20 section wraps across multiple continuation pages, all codes should still be found.
+**Multi-code continuation pages:** The multi-code extractor uses `doctop` (document-level y-coordinate) to slice words below the "Other information" label. This works correctly for multi-page PDFs. If the Box 20 section wraps across multiple continuation pages, all codes should still be found.
 
 **`_AMOUNT_RE` strictness:** Values like `$45230` (no commas) are rejected as not-matching. This is intentional to block section-number false positives, but some vendors may format values without thousand-separator commas.
 
@@ -357,10 +391,18 @@ Key considerations:
 - A practical middle path: use `pdf2image` + pytesseract for local OCR. Output coordinates from pytesseract are in a different scale than pdfplumber (pixels vs. points) and would need normalization.
 - Coordinate validation bounds would need to be recalibrated on OCR-derived coordinates.
 
-### Packaging as a .exe (Future)
+### Packaging as a .exe
 
-The spec calls out PyInstaller as the planned packaging path but flags it as non-trivial. Key issues to solve:
-- Flask's `render_template` needs `templates/` included in the PyInstaller bundle (`--add-data templates:templates`).
-- `static/` files need the same treatment.
-- pdfplumber has native dependencies (pdfminer, Pillow); confirm these survive packaging.
-- `config/` must be writable at runtime (for `calibrate.py` output) — use `sys._MEIPASS` to find bundled assets but write config to a user-writable path.
+The Windows app is built with PyInstaller from `k1_extractor.spec`. PyInstaller is a **build-only** tool: it is not in `requirements.txt` and the app never imports it.
+
+```
+pip install -r requirements.txt pyinstaller
+python -m PyInstaller k1_extractor.spec --clean
+```
+
+Output: `dist/K1Extractor.exe`, a single file with the console kept visible (closing it stops the local server). What the spec handles:
+- `templates/` and `static/` are bundled as data; `app.py` finds them through `sys._MEIPASS` when frozen.
+- pdfminer and pdfplumber package data and submodules are collected explicitly, since PyInstaller's import analysis misses them and extraction would otherwise fail only inside the exe.
+- The Flask reloader is off (`use_reloader=False`), because it re-executes `sys.executable`, which doesn't work in a onefile bundle.
+
+CI (`.github/workflows/ci.yml`) runs the test suite and builds the exe on `windows-latest` for every push to `main` and every pull request, then uploads it as the **K1Extractor-windows** artifact. CI downloads packages from PyPI to build; the app itself still makes no network calls. Calibration files are read from a `config/` folder in the directory the app is started from, and are never bundled into the exe.
