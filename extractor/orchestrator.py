@@ -11,7 +11,7 @@ from extractor.field_extractor import (
     find_field_label,
     read_item_g,
     find_value_right,
-    find_value_below,
+    text_lines_below,
     find_form_value_under,
     form_line_amount,
     in_column,
@@ -251,8 +251,15 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 right_limit=right_limits[field_key],
             ) or find_form_value_under(all_words, label_bbox)
         else:
-            raw_value = find_value_below(all_words, label_bbox)
-
+            lines = text_lines_below(all_words, label_bbox, right_limits[field_key])
+            raw_value, cut_off = lines[0] if lines else ("", False)
+            if cut_off:
+                fields[field_key] = FieldValue(value=raw_value, confidence="low")
+                warnings.append(
+                    f"{field_key}: the text runs into Part III and was cut off there. "
+                    f"Check the PDF and complete it by hand."
+                )
+                continue
         if not raw_value:
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue

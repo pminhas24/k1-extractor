@@ -64,6 +64,7 @@ k1-extractor/
 │   ├── test_multi_code_extraction.py  Boxes 11/13/14/15/17/18/19/20 code/value pairs, section bounding
 │   ├── test_partner_type_item_g.py    2025 Item G checkboxes, including the IRS form in tests/pdfs/
 │   ├── test_part3_placement.py    Amounts land in their own boxes on the 2025 form; column limits
+│   ├── test_identity_fields.py    Names and SSN/TIN: long, blank, masked, address only
 │   ├── test_fillable_forms.py     Fillable PDFs that were not flattened
 │   ├── test_excel_numbers.py      Amounts are numeric cells, identifiers are text
 │   ├── test_click_away_edits.py   Preview edits: only real changes are saved
@@ -153,9 +154,9 @@ When a label's text appears more than once (on the 2025 form "Credits" is also i
 
 Text fields (EINs, entity type, names) use the same-line search: words strictly to the right of `label_bbox.x1` on the nearest row, joined left to right, excluding bare box-number tokens and words that belong to other fields' labels. The same column limit applies, so a Part III amount can't be read as the partnership EIN. (Its older amount mode is kept for compatibility but no longer used by the orchestrator.)
 
-**`find_value_below(words, label_bbox)`**
+**`text_lines_below(words, label_bbox, right_limit)`**
 
-Used for fields where the value appears below the label: `partnership_name`, `partner_name`, `partner_ein`. Finds all words below `label_bbox.bottom` that are horizontally within ±15 points of the label's x0/x1 span. Takes the nearest-top cluster (within 3pt tolerance for same-line grouping), sorts left-to-right, and joins with spaces.
+Used for the answers printed below their label: `partnership_name`, `partner_name`, `partner_ein`. Returns the lines under the label. Each line runs to its own end, not the label's, but never past the column where Part III starts. A name that runs on past that point is cut there, with confidence `low` and a warning.
 
 **`extract_multi_code_pairs(section_words)`**
 

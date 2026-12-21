@@ -2,6 +2,7 @@ import re
 
 _V_TOLERANCE = 12.0   # points — max vertical offset for same-line check
 _H_TOLERANCE = 15.0   # points — horizontal alignment tolerance for "below" search
+_MAX_WORD_GAP = 30.0  # points — a wider gap on a line separates two columns of text
 _MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")
 
 # IRS K-1 PDFs use Unicode curly apostrophes; normalise to ASCII before matching.
@@ -164,25 +165,46 @@ def find_form_value_under(words: list, label_bbox: dict) -> str:
     return " ".join(w["text"] for w in under if w["form_line"] == first["form_line"])
 
 
-def find_value_below(words: list, label_bbox: dict) -> str:
-    """Return all words on the first line directly below label_bbox (horizontally aligned)."""
-    candidates = [
-        w for w in words
-        if w["top"] > label_bbox["bottom"]
-        and w["x0"] >= label_bbox["x0"] - _H_TOLERANCE
-        and w["x1"] <= label_bbox["x1"] + _H_TOLERANCE
-    ]
-    if not candidates:
-        return ""
-    nearest = min(candidates, key=lambda w: w["top"])
-    if "form_line" in nearest:
-        # A typed form-field line belongs together, however far right it runs.
-        candidates = [w for w in words if w.get("form_line") == nearest["form_line"]]
-    same_line = sorted(
-        [w for w in candidates if abs(w["top"] - nearest["top"]) < 3],
-        key=lambda w: w["x0"],
+def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf")) -> list:
+    """The printed or typed lines below a label, top to bottom, as (text, cut_off).
+
+    A line starts near the label's left edge and runs to its end, however wide
+    the label is, but stops at right_limit (where Part III starts) and at any gap
+    too wide to be a space between words. cut_off is True when the text itself
+    runs on past right_limit."""
+    label_bottom = _mid(label_bbox) + (label_bbox["bottom"] - label_bbox["top"]) / 2
+    below = sorted(
+        (w for w in words if w.get("doctop", w["top"]) > label_bottom
+         and w["x0"] >= label_bbox["x0"] - _H_TOLERANCE),
+        key=lambda w: w.get("doctop", w["top"]),
     )
-    return " ".join(w["text"] for w in same_line)
+    rows = []
+    for w in below:
+        if rows and w.get("doctop", w["top"]) - rows[-1][0].get("doctop", rows[-1][0]["top"]) < 3:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+
+    lines = []
+    for row in rows:
+        row.sort(key=lambda w: w["x0"])
+        kept, cut_off = [], False
+        for w in row:
+            if kept and w["x0"] - kept[-1]["x1"] > _MAX_WORD_GAP:
+                break
+            if not in_column(w, 0, right_limit):
+                cut_off = bool(kept) and w["x0"] < right_limit
+                break
+            kept.append(w)
+        if kept:
+            lines.append((" ".join(w["text"] for w in kept), cut_off))
+    return lines
+
+
+def find_value_below(words: list, label_bbox: dict) -> str:
+    """The first line of text below label_bbox, or ""."""
+    lines = text_lines_below(words, label_bbox)
+    return lines[0][0] if lines else ""
 
 
 def _words_to_lines(words: list) -> list:
