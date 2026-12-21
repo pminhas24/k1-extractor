@@ -41,6 +41,7 @@ k1-extractor/
 │   ├── page_grouper.py            Pass 2: groups PDF pages into partner units (main + continuation pages)
 │   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
 │   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
+│   ├── identity.py                Item B/E/F areas, SSN/EIN shapes, address detection
 │   ├── form_fields.py             Reads values typed into a fillable PDF's text fields
 │   ├── coordinate_validator.py    Pass 4: checks label coordinates against calibrated bounds, assigns confidence
 │   └── orchestrator.py            Ties all 4 passes into extract_all_k1s(pdf_path) → [ExtractionResult, ...]
@@ -157,6 +158,12 @@ Text fields (EINs, entity type, names) use the same-line search: words strictly 
 **`text_lines_below(words, label_bbox, right_limit)`**
 
 Used for the answers printed below their label: `partnership_name`, `partner_name`, `partner_ein`. Returns the lines under the label. Each line runs to its own end, not the label's, but never past the column where Part III starts. A name that runs on past that point is cut there, with confidence `low` and a warning.
+
+`identity.py` decides what may be read there:
+
+- **Item area:** `item_area_bottom()` ends the area at the next lettered item or known label, so a blank item never returns another item's label.
+- **SSN/TIN:** `find_tin()` accepts only an SSN or EIN, with dashes, spaces or neither, including masked ones such as `***-**-1234`. Any other text gives a blank value and a warning.
+- **Names:** if the first line looks like an address (`looks_like_address()`), the name is left blank with a warning quoting it.
 
 **`extract_multi_code_pairs(section_words)`**
 

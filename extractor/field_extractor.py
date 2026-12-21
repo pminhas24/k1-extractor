@@ -165,16 +165,19 @@ def find_form_value_under(words: list, label_bbox: dict) -> str:
     return " ".join(w["text"] for w in under if w["form_line"] == first["form_line"])
 
 
-def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf")) -> list:
+def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf"),
+                     bottom_limit: float = float("inf")) -> list:
     """The printed or typed lines below a label, top to bottom, as (text, cut_off).
 
     A line starts near the label's left edge and runs to its end, however wide
     the label is, but stops at right_limit (where Part III starts) and at any gap
     too wide to be a space between words. cut_off is True when the text itself
-    runs on past right_limit."""
+    runs on past right_limit. Text whose middle is below bottom_limit (doctop of
+    the next item) belongs to that item and is left out."""
     label_bottom = _mid(label_bbox) + (label_bbox["bottom"] - label_bbox["top"]) / 2
     below = sorted(
         (w for w in words if w.get("doctop", w["top"]) > label_bottom
+         and _mid(w) < bottom_limit
          and w["x0"] >= label_bbox["x0"] - _H_TOLERANCE),
         key=lambda w: w.get("doctop", w["top"]),
     )

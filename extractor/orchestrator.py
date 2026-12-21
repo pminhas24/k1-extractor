@@ -7,6 +7,7 @@ from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
+from extractor.identity import find_tin, item_area_bottom, looks_like_address
 from extractor.field_extractor import (
     find_field_label,
     read_item_g,
@@ -251,8 +252,26 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 right_limit=right_limits[field_key],
             ) or find_form_value_under(all_words, label_bbox)
         else:
-            lines = text_lines_below(all_words, label_bbox, right_limits[field_key])
+            # Items B, E and F: only text inside the item's own area counts.
+            right_limit = right_limits[field_key]
+            other_labels = [bb for k, bb in found_labels.items() if k != field_key]
+            lines = text_lines_below(
+                all_words, label_bbox, right_limit,
+                item_area_bottom(printed_words, label_bbox, other_labels, right_limit))
+            texts = [text for text, _ in lines]
             raw_value, cut_off = lines[0] if lines else ("", False)
+            problem = ""
+            if field_key == "partner_ein":
+                raw_value, cut_off = next(filter(None, map(find_tin, texts)), ""), False
+                if texts and not raw_value:
+                    problem = "is not an SSN or EIN"
+            elif raw_value and looks_like_address(raw_value, texts[1] if texts[1:] else ""):
+                problem = "looks like an address, not a name"
+            if problem:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(f"{field_key}: found \"{texts[0]}\", which {problem}. "
+                                f"Check the PDF and enter it by hand.")
+                continue
             if cut_off:
                 fields[field_key] = FieldValue(value=raw_value, confidence="low")
                 warnings.append(
