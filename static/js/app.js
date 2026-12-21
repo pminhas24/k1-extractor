@@ -111,6 +111,9 @@ const btnToExport    = document.getElementById('btn-to-export');
 
 let previewData = [];
 
+// Shown for a blank value. It is only a placeholder and is never saved.
+const BLANK = '—';
+
 // Sourced from FIELD_MAP (server-rendered into window.FIELD_OPTIONS) so the
 // preview table and the field-filter checkboxes never drift out of sync with
 // what the extractor actually produces.
@@ -183,12 +186,20 @@ async function renderPreview() {
 
   // Inline edit handler
   tableContainer.querySelectorAll('td[contenteditable="true"]').forEach(cell => {
+    const shown = cell.textContent.trim();
     cell.addEventListener('blur', async () => {
       const rIdx = parseInt(cell.dataset.rid);
       const key = cell.dataset.key;
       const text = cell.textContent.trim();
       const result = previewData[rIdx];
       const fileId = result.file_id;
+
+      // Clicking away without a change is not a correction: saving it would
+      // clear the field's warning although nobody checked the value.
+      if (text === shown || text === BLANK || (text === '' && shown === BLANK)) {
+        cell.textContent = shown;
+        return;
+      }
 
       let accepted = true;
       if (Array.isArray(result.fields[key])) {
@@ -200,8 +211,15 @@ async function renderPreview() {
           if (eq <= 0) { accepted = false; break; }  // unparseable — reject, don't guess
           edits.push({ code: pair.slice(0, eq).trim().toUpperCase(), value: pair.slice(eq + 1).trim() });
         }
+        if (edits.some(e => e.value === BLANK)) {
+          cell.textContent = shown;
+          return;
+        }
         if (accepted) {
-          for (const { code, value } of edits) {
+          // Send only the codes that changed, so the others are not marked as checked.
+          const changed = edits.filter(e =>
+            !result.fields[key].some(mc => mc.code === e.code && mc.value === e.value));
+          for (const { code, value } of changed) {
             const resp = await fetch('/edit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

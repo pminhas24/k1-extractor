@@ -232,7 +232,9 @@ def edit():
     fid = body["file_id"]
     field_key = body["field_key"]
     new_value = body["value"]
-
+    # "—" is how the preview and Excel show a blank, never a value of its own.
+    if str(new_value).strip() == "—":
+        return jsonify({"error": "'—' is the blank placeholder, not a value"}), 400
     result = data["results"].get(fid)
     if not result or field_key not in result["fields"]:
         return jsonify({"error": "unknown file_id or field_key"}), 404

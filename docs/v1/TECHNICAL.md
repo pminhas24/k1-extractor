@@ -254,7 +254,7 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
 | `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated` |
-| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added). Unknown `file_id` or `field_key` → 404 |
+| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added). Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The preview only posts when the text really changed, and for multi-code cells only the codes that changed |
 | `GET /export` | — | — | Streams `k1_export.xlsx` as `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` attachment |
 
 **Session state flow:**
