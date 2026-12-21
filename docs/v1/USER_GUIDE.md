@@ -1,14 +1,50 @@
 # K-1 Extractor — Installation & User Guide
 
-## Section 1: What This Tool Does
+## Section 1: Quick Start — the Windows App (K1Extractor.exe)
 
-K-1 Extractor reads your Schedule K-1 PDF files and automatically pulls out the numbers — partner names, EINs, Box 1 income, Box 5 interest, Box 20 codes, capital accounts, and every other field on the form. It does this for as many K-1s as you give it at once.
+The easiest way to use K-1 Extractor on Windows is the single-file app, `K1Extractor.exe`. It needs **no Python, no installation and no internet connection**. Everything runs on your own computer and no data leaves it.
+
+### Step 1: Get K1Extractor.exe
+
+- If someone set up the tool for you, they will give you `K1Extractor.exe` (for example on a shared drive).
+- If you have access to the project on GitHub: open the repository, click **Actions**, open the latest successful **CI** run for the `main` branch, and under **Artifacts** download **K1Extractor-windows**. GitHub downloads it as a zip file. Right-click the zip, choose **"Extract All..."**, and you will find `K1Extractor.exe` inside.
+
+Save `K1Extractor.exe` anywhere you like, such as your Desktop.
+
+### Step 2: Start it
+
+1. Double-click `K1Extractor.exe`.
+2. The first time, Windows may show a blue box saying **"Windows protected your PC"**. This appears because the app is not signed by a publisher, not because anything is wrong. If you got the file from a source you trust, click **More info**, then **Run anyway**.
+3. A black console window opens and shows a line like `K-1 Extractor starting at http://127.0.0.1:5000`.
+4. After a second or two your web browser opens to that address and you see the K-1 Extractor upload screen.
+
+💡 **Tip:** If the browser doesn't open by itself, copy the address shown in the black window (it starts with `http://127.0.0.1:`) into your browser. If port 5000 is busy, the app picks another free port automatically, so always use the address the window shows.
+
+### Step 3: Use it
+
+Follow **Section 6: Using the Tool — Step by Step** below. It is the same for the app and for the Python version.
+
+### Step 4: When you're done
+
+Close the black console window. That stops the tool. Any results you haven't exported are discarded, so download your Excel file first.
+
+⚠️ **Important:** Keep the black window open while you work. Closing it stops the tool even if the browser tab is still open.
+
+**On a Mac, or if you'd rather run from the source code,** use the Python setup in Sections 3 to 5 instead.
+
+---
+
+## What This Tool Does
+
+K-1 Extractor reads your Schedule K-1 PDF files and automatically pulls out the numbers — partner names, EINs, Box 1 income, Box 5 interest, Box 20 codes, capital accounts, and every other field on the form. It does this for as many K-1s as you give it at once, and a single PDF that contains several partners' K-1s produces one row per partner.
 
 When it's done, it creates an Excel file. That file has one row per partner, so you can see all your K-1 data side by side in a single spreadsheet — instead of opening each PDF one at a time and typing numbers by hand.
 
 ---
 
-## Section 2: What You Need Before You Start
+## Section 2: What You Need to Run From Source (Python)
+
+You only need this section if you are **not** using `K1Extractor.exe` (for example on a Mac).
 
 - A computer running **Windows 10, Windows 11, or Mac** (macOS 11 or newer)
 - An internet connection for the **one-time setup only** — after that, everything runs offline
@@ -19,7 +55,7 @@ When it's done, it creates an Excel file. That file has one row per partner, so 
 
 ---
 
-## Section 3: One-Time Installation (Windows)
+## Section 3: One-Time Installation From Source (Windows)
 
 ### Step 1: Install Python
 
@@ -49,7 +85,7 @@ Python is the programming language this tool is built with. You need to install 
 
 ### Step 2: Get the K-1 Extractor Files
 
-You will receive the K-1 Extractor as a folder (either downloaded as a zip file or copied from a shared drive).
+You will receive the K-1 Extractor source code as a folder: copied from a shared drive, or downloaded from the GitHub repository with **Code → Download ZIP** (the repository is private, so you need access to it).
 
 If you received a **zip file:**
 1. Find the zip file in your Downloads folder.
@@ -92,7 +128,7 @@ Successfully installed flask-3.0.3 pdfplumber-0.11.4 openpyxl-3.1.5 ...
 
 ---
 
-## Section 4: One-Time Installation (Mac)
+## Section 4: One-Time Installation From Source (Mac)
 
 ### Step 1: Install Python
 
@@ -160,7 +196,7 @@ Successfully installed flask-3.0.3 pdfplumber-0.11.4 ...
 
 ---
 
-## Section 5: Starting the Tool (Every Time You Use It)
+## Section 5: Starting the Tool From Source (Every Time You Use It)
 
 ### Step 1: Open a Terminal in the Project Folder
 
@@ -178,15 +214,15 @@ python app.py
 
 ### Step 3: The Browser Opens Automatically
 
-After about 2 seconds, your default web browser will open to `http://localhost:5000` and you'll see the K-1 Extractor interface.
+After about a second, your default web browser will open to the address printed in the terminal (usually `http://127.0.0.1:5000`) and you'll see the K-1 Extractor interface.
 
-💡 **Tip:** If the browser doesn't open on its own, open it yourself and type `http://localhost:5000` in the address bar and press Enter.
+💡 **Tip:** If the browser doesn't open on its own, copy the address printed in the terminal into your browser. If port 5000 is busy, the tool picks another free port automatically and prints that address instead.
 
 ### Step 4: When You're Done
 
 Go back to the PowerShell or Terminal window and press **Ctrl + C**. This stops the tool. You can then close the terminal window.
 
-⚠️ **Important:** If you close the terminal window without pressing Ctrl + C first, the tool may keep running in the background. To stop it, see Section 8: Troubleshooting — "Port 5000 is already in use."
+⚠️ **Important:** If you close the terminal window without pressing Ctrl + C first, the tool may keep running in the background. It does no harm, and the next start simply picks another free port.
 
 ---
 
@@ -232,7 +268,7 @@ Each K-1 file will show one of these status badges:
 | **Pending** (gray) | Waiting to start |
 | **Extracting** (blue) | Being processed right now |
 | **Done** (green) | Processed cleanly — no issues |
-| **Warning** (amber) | Processed, but one or more fields had low confidence |
+| **Warning** (amber) | Processed, but one or more fields need a check by hand (see "Check these by hand" on the Preview screen) |
 | **Error** (red) | Could not be processed |
 
 Processing typically takes 1–3 seconds per PDF. When all files show Done, Warning, or Error, the **"View Results"** button becomes clickable.
@@ -260,9 +296,13 @@ At the top of the screen, checkboxes let you show or hide specific fields. By de
 
 **Reading the table:**
 
-- **White cells** — value was extracted with high confidence.
-- **Amber (yellow-orange) cells** — value was extracted but the tool is less certain it's correct. Review these before exporting.
+- **White cells** — a value was extracted. Hover over a cell to see its confidence label.
+- **Amber (yellow-orange) cells** — the tool is less certain, or could not read the value. Review these before exporting.
 - **Grayed-out dashed cells showing "—"** — the field was blank on the K-1 form (not filled in by the partnership). This is normal and expected.
+
+**"Not calibrated" banner:** If you see a blue **Not calibrated** note above the table, there is no calibration file for this tax year, so the tool has not checked that each value came from the expected spot on the form. The values are still extracted the same way; they are just labelled "Not calibrated" instead of "high" confidence. Compare a few against the PDF. To turn the checks on, see "How `calibrate.py` Generates `bounds_YYYY.json`" in TECHNICAL.md.
+
+**"Check these by hand" list:** Below the table, an amber box lists anything the tool wants you to look at, with the partner's name. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or the boxes can't be read, the Partner Type cell is left empty and amber and the list tells you to check Item G on the PDF. The tool never guesses this value. Type the correct value into the cell.
 
 **Correcting a value:**
 Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved.
@@ -308,6 +348,8 @@ Row colors:
 
 A quick overview. One row per partner showing: Partner Name, Partner EIN, Partnership Name, Tax Year, number of Warnings, number of Errors.
 
+If there was no calibration file, the first row is a note that starts with **"Not calibrated"**.
+
 Use this sheet for a quick triage — sort by Warnings descending to see which partners need review first.
 
 ### The Partner Sheets (one per partner)
@@ -316,11 +358,13 @@ Each partner has their own sheet named after them (e.g., "John Smith", "ABC Trus
 
 Use these sheets when you need to look up a specific partner's full detail, rather than doing cross-partner analysis.
 
-Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low. Verify against the original PDF.
+The **Confidence** column labels every value: **High**, **Low (check)**, **Not found**, **Not calibrated** (no calibration file, so the position wasn't checked), or **Corrected by hand** (you typed it in on the Preview screen).
+
+Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF.
 
 ### The "Warnings" Sheet
 
-A log of every low-confidence field and every error across all partners. Columns: Source File, Field, Issue.
+A log of every warning (low-confidence fields, fields that couldn't be read such as Item G, missing identity fields) and every error across all partners. Columns: Source File, Field, Issue.
 
 Use this sheet as your review checklist. Work down the list, open the original PDF for each flagged field, and confirm or correct the value.
 
@@ -337,8 +381,13 @@ A warning does not mean the value is wrong. It means the tool extracted a value 
 
 ## Section 8: Troubleshooting
 
-**"The browser didn't open when I ran `python app.py`"**
-Open your browser manually and type `http://localhost:5000` in the address bar. Press Enter. The tool should appear.
+**"The browser didn't open"**
+Copy the address shown in the black console window (app) or the terminal (Python), which starts with `http://127.0.0.1:`, into your browser's address bar and press Enter. The tool should appear.
+
+---
+
+**"Windows protected your PC" when starting K1Extractor.exe**
+The app isn't signed by a publisher, so Windows SmartScreen warns about it. If you got the file from a source you trust, click **More info**, then **Run anyway**. You only need to do this once per copy of the file.
 
 ---
 
@@ -368,28 +417,7 @@ Your PDF is likely a scanned image. Open the PDF and try to select text by click
 
 **"Port 5000 is already in use"**
 
-This error appears in the terminal when you try to start the tool and another process is already using port 5000 — usually a previous run of the tool that wasn't stopped properly.
-
-Fix on Windows:
-1. Open PowerShell and type:
-   ```
-   netstat -ano | findstr :5000
-   ```
-2. Find the PID (the last number on the line).
-3. Type:
-   ```
-   taskkill /PID <that_number> /F
-   ```
-4. Then start the tool again.
-
-Fix on Mac:
-1. Open Terminal and type:
-   ```
-   lsof -ti:5000 | xargs kill -9
-   ```
-2. Then start the tool again.
-
-**Alternative:** Change the port. Open `app.py` in Notepad (Windows) or TextEdit (Mac). Find the last line that says `app.run(port=5000, debug=False)` and change `5000` to `5001` (or any other number). Save the file. Then start the tool and go to `http://localhost:5001`.
+You don't need to do anything. If port 5000 is busy (usually an earlier run that is still open), the tool picks another free port and prints that address. Use the address shown in the console or terminal window. To free port 5000, close the earlier console window, or on Windows run `netstat -ano | findstr :5000` and then `taskkill /PID <that_number> /F`.
 
 ---
 
