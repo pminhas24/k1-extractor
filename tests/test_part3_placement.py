@@ -278,6 +278,23 @@ def test_liabilities_with_beginning_and_ending_amounts_are_blank_with_a_warning(
         assert f"{i + 1},100" in warnings[0] and f"{i + 1},900" in warnings[0]
 
 
+@pytest.mark.parametrize("beginning,ending", [
+    ("7,000", None),      # paid off during the year: not this year's liability
+    ("7,000", "5"),       # a small ending amount looks like a box number
+    ("7,000", "7,000"),
+])
+def test_a_beginning_liability_is_never_reported_as_the_ending_one(tmp_path, beginning, ending):
+    row = LIABILITY_ROWS["liability_nonrecourse"]
+    text = [_text_in_box(215.2, *row, beginning)]
+    if ending:
+        text.append(_text_in_box(302.4, *row, ending))
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    assert _value(result, "liability_nonrecourse") == ""
+    assert result.fields["liability_nonrecourse"].confidence == "low"
+    (warning,) = _warnings(result, "liability_nonrecourse")
+    assert beginning in warning and "beginning" in warning.lower()
+
+
 def test_a_blank_partnership_ein_does_not_pick_up_box_4a(tmp_path):
     """Box 4a sits level with the item A label, one column over."""
     result = extract_k1(_form_pdf(tmp_path, {"box_4a": "4,444"}))

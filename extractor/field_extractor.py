@@ -465,6 +465,35 @@ def column_right_limits(words: list, label_bboxes: dict) -> dict:
     return limits
 
 
+_LIABILITY_HEADER_MAX = 70.0   # Item K1's last row sits ~50pt below its column headers
+
+
+def _center_x(word: dict) -> float:
+    x0, x1 = ((word["form_rect"][0], word["form_rect"][2]) if "form_rect" in word
+              else (word["x0"], word["x1"]))
+    return (x0 + x1) / 2
+
+
+def beginning_column_words(printed_words: list, label_bbox: dict, words: list) -> list:
+    """Those of a liability row's words that sit in the "Beginning" column.
+
+    Item K1 has a "Beginning ... Ending" header row above the liabilities. The
+    columns split halfway between the two headers. Layouts without that header
+    have a single amount per liability, so nothing is in a beginning column."""
+    label_mid = _mid(label_bbox)
+    headers = [
+        (_mid(b), (b["x1"] + e["x0"]) / 2)
+        for b in printed_words if b["text"].lower() == "beginning"
+        for e in printed_words if e["text"].lower() == "ending"
+        and e["x0"] > b["x1"] and abs(_mid(e) - _mid(b)) < 3
+        and 0 < label_mid - _mid(b) <= _LIABILITY_HEADER_MAX
+    ]
+    if not headers:
+        return []
+    split = max(headers)[1]
+    return [w for w in words if _center_x(w) < split]
+
+
 def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
                   limits: dict | None = None) -> dict:
     """Give every amount word to at most one label. Returns {field_key: [words]}.

@@ -20,6 +20,7 @@ from extractor.field_extractor import (
     column_right_limits,
     place_amounts,
     box_number_tokens,
+    beginning_column_words,
     is_amount_word,
     MARK_TEXTS,
 )
@@ -205,7 +206,19 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             # Amount field: use the amount words placed under this label.
             claimed_ids.update(id(w) for w in placed.get(field_key, []))
             values, unread = _placed_amounts(placed.get(field_key, []))
-            if unread:
+            beginning = []
+            if field_key.startswith("liability_"):
+                beginning = beginning_column_words(
+                    printed_words, label_bbox, placed.get(field_key, []))
+            if beginning:
+                # The export holds one amount per liability, so a beginning
+                # balance must never be passed off as the ending one.
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found {', '.join(values + unread)}, including an amount in "
+                    f"the Beginning column. Check the PDF and enter the ending amount by hand."
+                )
+            elif unread:
                 fields[field_key] = FieldValue(value="", confidence="low")
                 warnings.append(
                     f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
