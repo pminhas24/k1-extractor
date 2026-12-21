@@ -9,10 +9,11 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 228/228 passing (2026-12-21). Run it from a folder
+- **Last full `pytest` result:** 384/384 passing (2026-12-21). Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
-- **Last verifier verdict:** PASS on the six PR #6 fixes, 2026-12-21 (the first run
-  failed fixes 1 and 4; corrected in `9ef011b` and `d804867`).
+- **Last verifier verdict:** PASS on the three fixes of `fix/identity-and-small-amounts`,
+  2026-12-21, at `fc59602` (three earlier rounds failed and were corrected). The
+  branch is stacked on PR #6 (`63f28c8`), whose six fixes also passed.
 - **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
 - **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
@@ -135,9 +136,15 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   (`calibrated is False`) when pytest runs from the repo root. CI has no such file.
 - 2026-12-21: `tests/js_app.py` runs the real `app.js` under Node when Node is
   installed; otherwise those tests skip.
-- 2026-12-21: Known gaps, not fixed: printed amounts of 1-23 look like box numbers and
-  are dropped; a blank SSN or name can pick up nearby label text; long printed names
-  are cut off; clearing a multi-code cell turns it green although nothing is saved.
+- 2026-12-21: Known gaps, not fixed: clearing a multi-code cell turns it green although
+  nothing is saved; on the 2025 form, a value printed about 2pt high in Nonrecourse or
+  Withdrawals is dropped with no warning; `See Stmt 24` reads as 24, and `See Statement`
+  with its number 30pt or more away or on the next line reads as that number; on the
+  older layout with no item H or I, a blank partner name can return a label with
+  unusual text after it, such as `Distributions (see instructions)`.
+- 2026-12-21: `extractor/identity.py` holds the rules for items B, E and F. A bare 1-23
+  is an amount unless its own box label follows it; doubtful ones are left blank with a
+  warning (`doubtful_small_numbers`).
 
 ## Lessons
 
