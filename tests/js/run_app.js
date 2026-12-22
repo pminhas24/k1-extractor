@@ -6,7 +6,7 @@
 // the page shows after a save really comes back from /preview.
 // Steps:  ["start"] choose the files and read them;  ["edit", id, text] focus a
 // field, type (null = nothing) and click away;  ["type", id, text] the same
-// without leaving;  ["blur", id];  ["key", id, key];  ["click", id];  ["check", id, on];
+// without leaving;  ["blur", id];  ["key", id, key];  ["click", id];  ["check", id, on];  ["pick", id] tick or choose;
 // (stopWaiting: report at once, with a save still unfinished.)
 // ["choose", [files]];  ["drop", [files]];  ["remove", index];  ["pointer", "down" | "up"];  ["settle"].
 const fs = require('fs');
@@ -20,6 +20,7 @@ const files = (input.files || ['demo.pdf']).map(f => (typeof f === 'string' ? { 
 const preview = input.preview || [];
 const failing = input.failing || {};
 const posts = [], requests = [];
+let uploads = 0;
 
 const page = openPage(input.html);
 const { document } = page;
@@ -48,7 +49,8 @@ async function fetch(url, opts = {}) {
   const status = failing[url] || 200;
   let body = {};
   if (url === '/preview') body = preview;
-  if (url === '/upload') body = { file_ids: files.map((_, i) => `f${i + 1}`) };
+  if (url === '/upload') { uploads++; body = { file_ids: files.map((_, i) => `f${i + 1}`) }; }
+  if (url.startsWith('/export/counts')) body = input.counts || { shown: 0, hidden: 0, kept: [], left_out: [] };
   if (url === '/status') body = Object.fromEntries(files.map((_, i) => [`f${i + 1}`, 'done']));
   if (url === '/edit') {
     posts.push(JSON.parse(opts.body));
@@ -85,6 +87,12 @@ const actions = {
   blur: id => $(id).blur(),
   key: async (id, key) => { await $(id).fire('keydown', { key }); await settle(); },
   click: id => $(id).click(),
+  pick: async id => {
+    const { name, type, value } = $(id).attrs;
+    const e = $(id);
+    if (type === 'checkbox') e.checked = !e.checked;
+    await e.fire('change', { target: { name, value, checked: e.checked, dataset: e.dataset } });
+  },
   check: (id, on) => { $(id).checked = on; return $(id).fire('change'); },
   pointer: async way => { await document.fire(`pointer${way}`); await tick(); },
   settle: async () => { await tick(); await settle(); },
@@ -96,7 +104,17 @@ function report() {
   const detail = $('k1-detail');
   const text = e => e.textContent.replace(/\s+/g, ' ').trim();
   return {
-    posts, requests,
+    posts, requests, uploads,
+    steps: ['upload', 'review', 'export'].filter(s => !$(`step-${s}`).disabled),
+    dialog: $('confirm-clear').open ? text($('confirm-text')) : null,
+    processText: text($('btn-process')),
+    download: [text($('download-link')), $('download-link').attrs.href],
+    exportCounts: [text($('export-counts')), text($('export-notes'))],
+    pickerOpen: !$('field-picker').hidden,
+    picked: document.querySelectorAll('[data-pick]').filter(e => e.checked).map(e => e.dataset.pick),
+    chosen: document.querySelectorAll('[type="radio"]').filter(e => e.checked).map(e => e.id),
+    columns: detail.querySelectorAll('.columns').flatMap(c => c.children.map(d => d.querySelectorAll('h3').map(text))),
+    warningNav: detail.querySelectorAll('.warning-nav').map(text)[0] || null,
     screen: ['upload', 'review', 'export'].find(s => !$(`screen-${s}`).hidden),
     step: document.querySelectorAll('[aria-current="step"]').map(e => e.id),
     focus: document.activeElement && document.activeElement.id,

@@ -94,6 +94,102 @@ def test_a_fixed_k1_stays_listed_until_another_is_opened():
     assert [row["id"] for row in out["list"]] == ["f4"]
 
 
+# -------------------------------------------------------- going to the warnings
+
+THREE = [k1("f1"), k1("f2", fields={"box_1": value("1"), "box_5": value("5"), "capital_ending": value("9")},
+                      notes=[("capital_ending", "Third."), (None, "Whole K-1."), ("box_5", "Second.")])]
+
+
+@needs_node
+@pytest.mark.parametrize("clicks, focus, position", [
+    (["count-f2"], "", "1 of 3"), (["count-f2", "warning-next"], "v-box_5", "2 of 3"),
+    (["count-f2", "warning-next", "warning-next"], "v-capital_ending", "3 of 3"),
+    (["count-f2", "warning-next", "warning-next", "warning-next"], "", "1 of 3"),
+    (["count-f2", "warning-prev"], "v-capital_ending", "3 of 3"),
+    (["k1-f2", "warning-next"], "", "1 of 3"),
+    (["count-f2", "warning-next", "warning-first"], "", "1 of 3"),
+])
+def test_the_warning_count_jumps_and_next_and_previous_follow_the_screen(clicks, focus, position):
+    out = run_app(preview=THREE, steps=[step for c in clicks for step in (["click", c], ["settle"])])
+    assert [row["id"] for row in out["list"] if row["current"]] == ["f2"]
+    assert (out["focus"], out["warningNav"]) == (focus, f"3 warnings Previous Next {position}")
+
+
+@needs_node
+def test_next_after_a_fix_goes_to_the_warning_that_took_its_place():
+    out = run_app(preview=THREE, steps=[["click", "count-f2"], ["settle"], ["click", "warning-next"], ["settle"],
+                                        ["edit", "v-box_5", "55"], ["click", "warning-next"], ["settle"]])
+    assert (out["focus"], out["warningNav"]) == ("v-capital_ending", "2 warnings Previous Next 2 of 2")
+
+
+@needs_node
+def test_sections_are_split_into_two_fixed_columns_in_form_order():
+    out = run_app(preview=[k1(fields=_all_fields())])
+    assert out["columns"] == [["Partnership", "Partner", "Income"], ["Deductions and other", "Capital account", "Liabilities"]]
+    out = run_app(preview=[k1(fields=_all_fields())], steps=[["check", "show-empty", True]])
+    assert list(out["fields"])[:2] == ["partnership_ein", "partnership_name"]
+
+
+# ----------------------------------------------------------------- going back
+
+EDITED = [["edit", "v-box_1", "99"], ["click", "btn-review-back"]]
+OTHER = [["choose", [{"name": "new.pdf"}]]]
+
+
+@needs_node
+@pytest.mark.parametrize("back", ["btn-review-back", "step-upload"])
+@pytest.mark.parametrize("forward", ["btn-process", "step-review"])
+def test_back_and_forward_keeps_files_and_corrections_without_reading_again(back, forward):
+    out = run_app(preview=_batch(3), files=["a.pdf"], steps=[
+        ["click", "k1-f2"], ["edit", "v-box_1", "99"], ["click", back], ["click", forward]])
+    assert (out["screen"], out["uploads"], out["dialog"]) == ("review", 1, None)
+    assert [row["id"] for row in out["list"] if row["current"]] == ["f2"]
+    assert out["fields"]["box_1"]["values"][0]["value"] == "99"
+
+
+@needs_node
+def test_upload_still_lists_the_files_after_going_back():
+    out = run_app(preview=_batch(1), files=["a.pdf"], steps=EDITED)
+    assert (out["screen"], out["fileList"], out["processText"]) == ("upload", ["a.pdf 2 KB Remove"], "Continue to review")
+    assert out["steps"] == ["review"]
+
+
+@needs_node
+@pytest.mark.parametrize("forward", ["btn-process", "step-review"])
+def test_changed_files_ask_before_clearing_corrections(forward):
+    out = run_app(preview=_batch(1), files=["a.pdf"], steps=EDITED + OTHER + [["click", forward]])
+    assert (out["screen"], out["uploads"]) == ("upload", 1)
+    assert out["dialog"].endswith("That clears the 1 correction you made.")
+    kept = run_app(preview=_batch(1), files=["a.pdf"], steps=EDITED + OTHER + [["click", forward], ["click", "btn-keep"]])
+    assert (kept["screen"], kept["uploads"], kept["dialog"]) == ("upload", 1, None)
+    cleared = run_app(preview=_batch(1), files=["a.pdf"], steps=EDITED + OTHER + [["click", forward], ["click", "btn-clear"]])
+    assert (cleared["screen"], cleared["uploads"]) == ("review", 2)
+
+
+@needs_node
+def test_after_keeping_corrections_the_old_files_lead_straight_back():
+    out = run_app(preview=_batch(1), files=["a.pdf"], steps=EDITED + OTHER + [
+        ["click", "btn-process"], ["click", "btn-keep"], ["remove", 1], ["click", "btn-process"]])
+    assert (out["screen"], out["uploads"]) == ("review", 1)
+    assert out["fields"]["box_1"]["values"][0]["value"] == "99"
+
+
+@needs_node
+def test_changed_files_without_corrections_are_read_without_asking():
+    out = run_app(preview=_batch(1), files=["a.pdf"], steps=[["click", "btn-review-back"], *OTHER, ["click", "btn-process"]])
+    assert (out["screen"], out["uploads"], out["dialog"]) == ("review", 2, None)
+
+
+@needs_node
+def test_finished_steps_are_clickable_and_later_ones_are_not():
+    assert run_app(start=False)["steps"] == []
+    assert run_app(preview=_batch(1))["steps"] == ["upload"]
+    out = run_app(preview=_batch(1), steps=[["click", "btn-to-export"]])
+    assert out["steps"] == ["upload", "review"]
+    out = run_app(preview=_batch(1), steps=[["click", "btn-to-export"], ["click", "step-review"]])
+    assert out["screen"] == "review"
+
+
 # ------------------------------------------------------------------ saving
 
 @needs_node

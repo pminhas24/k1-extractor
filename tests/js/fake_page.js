@@ -1,7 +1,7 @@
 // A small page for running static/js/app.js under Node with nothing installed:
 // it parses the real template and supports only what app.js uses (selectors made
 // of a tag, #id, .class and [attr="value"]; bubbling events; focus).
-const VOID = new Set(['meta', 'link', 'input', 'br', 'path']);
+const VOID = new Set(['meta', 'link', 'input', 'br', 'path', 'rect']);
 const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#34;': '"', '&amp;': '&' };
 const decode = s => s.replace(/&(?:lt|gt|quot|amp|#39|#34);/g, m => ENTITIES[m]);
 const camel = s => s.replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -10,6 +10,7 @@ class Element {
   constructor(page, tag) {
     this.page = page; this.tag = tag; this.attrs = {}; this.nodes = []; this.parent = null;
     this.listeners = {}; this.scrollTop = 0; this.checked = false; this.clicks = 0;
+    this.open = false; this.scrolledTo = 0;
     this.selectionStart = null; this.selectionEnd = null;
     const own = this;
     this.classList = {
@@ -24,6 +25,11 @@ class Element {
   get id() { return this.attrs.id || ''; }
   get hidden() { return 'hidden' in this.attrs; }
   set hidden(on) { if (on) this.attrs.hidden = ''; else delete this.attrs.hidden; }
+  get disabled() { return 'disabled' in this.attrs; }
+  set disabled(on) { if (on) this.attrs.disabled = ''; else delete this.attrs.disabled; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  scrollIntoView() { this.scrolledTo++; }
   get readOnly() { return 'readonly' in this.attrs; }
   get dataset() {
     return Object.fromEntries(Object.entries(this.attrs)
@@ -67,7 +73,7 @@ class Element {
     for (const fn of this.page.document.listeners[type] || []) waiting.push(fn(full));
     return Promise.all(waiting);
   }
-  click() { this.clicks++; return this.fire('click'); }
+  click() { if (this.disabled) return null; this.clicks++; return this.fire('click'); }
   focus() {
     const active = this.page.document.activeElement;
     if (active === this) return;

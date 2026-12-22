@@ -2,15 +2,26 @@ const $ = id => document.getElementById(id);
 
 const SCREENS = ['upload', 'review', 'export'];
 
+let screen = 'upload';
+
 function showScreen(name) {
-  SCREENS.forEach(s => {
-    $(`screen-${s}`).hidden = s !== name;
-    const step = $(`step-${s}`);
-    if (s === name) step.setAttribute('aria-current', 'step');
-    else step.removeAttribute('aria-current');
-    step.classList.toggle('done', SCREENS.indexOf(s) < SCREENS.indexOf(name));
-  });
+  screen = name;
+  SCREENS.forEach(s => { $(`screen-${s}`).hidden = s !== name; });
+  renderSteps();
   $(`screen-${name}`).querySelector('h1').focus();
+}
+
+// Finished steps are buttons. From Upload, Review is one while there are K-1s to go back to.
+function renderSteps() {
+  SCREENS.forEach(s => {
+    const step = $(`step-${s}`);
+    const done = SCREENS.indexOf(s) < SCREENS.indexOf(screen)
+      || (screen === 'upload' && s === 'review' && filesRead !== null && selectedFiles.length > 0);
+    if (s === screen) step.setAttribute('aria-current', 'step');
+    else step.removeAttribute('aria-current');
+    step.classList.toggle('done', done);
+    step.disabled = !done || reading;
+  });
 }
 
 // PDF text and filenames are data: escape them before they go into innerHTML.
@@ -28,6 +39,8 @@ function showMessage(id, text) {
 
 // ── Upload ─────────────────────────────────────────────────────
 let selectedFiles = [];
+let filesRead = null;    // the files behind the K-1s on Review; null when there are none
+let reading = false;
 let fileNames = {};  // upload id -> the name the user knows the file by
 
 function formatSize(bytes) {
@@ -44,13 +57,17 @@ function renderFileList() {
     </li>`).join('');
   $('drop-zone').classList.toggle('has-files', selectedFiles.length > 0);
   $('btn-process').hidden = selectedFiles.length === 0;
-  $('btn-process').textContent = `Read ${plural(selectedFiles.length, 'PDF')}`;
+  $('btn-process').textContent = filesChanged() ? `Read ${plural(selectedFiles.length, 'PDF')}` : 'Continue to review';
+  renderSteps();
 }
 
 // Same name, size and date: the same file chosen twice. Two different K-1s that
 // share only a name (from different folders) are both kept.
 const isSameFile = (a, b) =>
   a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+const filesChanged = () => filesRead === null || filesRead.length !== selectedFiles.length
+  || !filesRead.every(f => selectedFiles.some(g => isSameFile(f, g)));
 
 function addFiles(files) {
   const notes = [];
@@ -150,7 +167,23 @@ async function waitUntilRead(ids) {
   }
 }
 
+const countCorrections = () => k1s.flatMap(k => Object.values(k.fields).flat()).filter(fv => fv.corrected).length;
+
+// Forward from Upload. Files that were already read are not read again, so
+// corrections stay; new files replace them, but never without asking.
+function goForward() {
+  if (!selectedFiles.length || reading) return null;
+  if (!filesChanged()) return showScreen('review');
+  const corrections = countCorrections();
+  if (!corrections) return readPdfs();
+  $('confirm-text').textContent = `The files changed, so they need to be read again. That clears the ${
+    plural(corrections, 'correction')} you made.`;
+  return $('confirm-clear').showModal();
+}
+
 async function readPdfs() {
+  reading = true;
+  renderSteps();
   showMessage('upload-error', '');
   showMessage('upload-note', '');
   $('upload-picker').hidden = true;
@@ -160,6 +193,8 @@ async function readPdfs() {
   $('progress-bar').value = 0;
   try {
     await request('/reset', { method: 'POST' });
+    filesRead = null;
+    k1s = [];
     const formData = new FormData();
     selectedFiles.forEach(f => formData.append('files', f));
     const { file_ids: ids } = await request('/upload', { method: 'POST', body: formData });
@@ -171,16 +206,33 @@ async function readPdfs() {
     if (k1s.every(k => k.problems.length)) {
       showMessage('upload-error', k1s.map(k => `${fileName(k)}: ${k.problems[0]}`).join('\n'));
     } else {
+      filesRead = [...selectedFiles];
       openReview();
     }
   } catch (error) {
     showMessage('upload-error', error.message);
   }
+  reading = false;
   $('upload-progress').hidden = true;
   $('upload-picker').hidden = false;
+  renderFileList();
 }
 
-$('btn-process').addEventListener('click', readPdfs);
+$('btn-process').addEventListener('click', goForward);
+$('btn-keep').addEventListener('click', () => $('confirm-clear').close());
+$('btn-clear').addEventListener('click', () => {
+  $('confirm-clear').close();
+  return readPdfs();
+});
+
+async function goBackTo(name) {
+  await saves;   // the count of corrections must include the last one
+  if (name === 'upload') renderFileList();
+  showScreen(name);
+}
+$('step-upload').addEventListener('click', () => goBackTo('upload'));
+$('step-review').addEventListener('click', () => (screen === 'upload' ? goForward() : goBackTo('review')));
+$('btn-review-back').addEventListener('click', () => goBackTo('upload'));
 
 // ── Review ─────────────────────────────────────────────────────
 // Fields and groups come from the server, so the screen can't drift from what
@@ -200,6 +252,7 @@ let k1s = [];
 let selectedId = null;
 let onlyReview = false;
 let addingCode = new Set();   // boxes whose "Add a code" form is open
+let currentWarning = null;    // the warning last jumped to: { key, index }
 let outcomes = new Map();     // input id -> 'saved' | 'rejected', for the selected K-1
 
 const needsReview = k => k.notes.length > 0 || k.problems.length > 0;
@@ -236,9 +289,64 @@ function selectK1(id) {
   selectedId = id;
   addingCode = new Set();
   outcomes = new Map();
+  currentWarning = null;
   renderList();
   renderDetail();
   $('k1-detail').scrollTop = 0;
+}
+
+// ── Going from warning to warning ──
+const warningKey = n => `${n.field}|${n.group}|${n.message}`;
+
+// The selected K-1's warnings in the order they appear on the screen.
+function orderedWarnings(k) {
+  const of = test => k.notes.filter(test);
+  return [
+    ...of(n => !n.field && !n.group),
+    ...GROUPS.flatMap(g => [
+      ...of(n => !n.field && n.group === g.id),
+      ...FIELDS.filter(f => f.group === g.id).flatMap(f => of(n => n.field === f.key)),
+    ]),
+  ];
+}
+
+function warningIndex(warnings) {
+  return currentWarning ? warnings.findIndex(n => warningKey(n) === currentWarning.key) : -1;
+}
+
+// step 0 goes to the first warning. After a fix, "next" is the one that took its place.
+async function goToWarning(step) {
+  await saves;   // a warning just fixed must be gone before counting
+  const warnings = orderedWarnings(selectedK1());
+  if (!warnings.length) return;
+  const at = warningIndex(warnings);
+  let index = 0;
+  if (step && at >= 0) index = at + step;
+  else if (step && currentWarning) index = currentWarning.index + (step > 0 ? 0 : -1);
+  else if (step < 0) index = -1;
+  index = (index + warnings.length) % warnings.length;
+  currentWarning = { key: warningKey(warnings[index]), index };
+  renderDetail();
+  const pane = $('k1-detail');
+  const note = [...pane.querySelectorAll('[data-warning]')]
+    .find(el => el.dataset.warning === currentWarning.key);
+  const row = note.closest('[data-field]') || note;
+  row.scrollIntoView({ block: 'center' });
+  (note.closest('[data-field]')?.querySelector('[data-key]') || row.querySelector('button') || note)
+    .focus({ preventScroll: true });
+}
+
+function warningNavHtml(k) {
+  if (!k.notes.length) return '';
+  const warnings = orderedWarnings(k);
+  const at = warningIndex(warnings);
+  return `<div class="warning-nav">
+    <button type="button" class="btn-link" id="warning-first" data-warning-step="0">${plural(warnings.length, 'warning')}</button>
+    ${warnings.length > 1 || currentWarning ? `
+      <button type="button" class="btn btn-small" id="warning-prev" data-warning-step="-1" aria-label="Previous warning">Previous</button>
+      <button type="button" class="btn btn-small" id="warning-next" data-warning-step="1" aria-label="Next warning">Next</button>` : ''}
+    ${at >= 0 ? `<span>${at + 1} of ${warnings.length}</span>` : ''}
+  </div>`;
 }
 
 function renderList() {
@@ -250,18 +358,19 @@ function renderList() {
   const listed = k1s.filter(k => !onlyReview || needsReview(k) || k.file_id === selectedId);
   $('k1-list').innerHTML = listed.map(k => {
     const status = statusOf(k);
-    const count = k.notes.length ? `<span class="k1-count">${plural(k.notes.length, 'warning')}</span>` : '';
+    const count = k.notes.length ? `<button type="button" class="btn-link k1-count" id="count-${escapeHtml(k.file_id)}"
+        data-warnings-of="${escapeHtml(k.file_id)}" aria-label="Go to the first of ${plural(k.notes.length, 'warning')} for ${escapeHtml(partnerTitle(k))}">${plural(k.notes.length, 'warning')}</button>` : '';
     return `
-    <li><button type="button" class="k1-item" id="k1-${escapeHtml(k.file_id)}" data-id="${escapeHtml(k.file_id)}"
+    <li class="k1-item ${k.file_id === selectedId ? 'selected' : ''}"><button type="button" class="k1-open" id="k1-${escapeHtml(k.file_id)}" data-id="${escapeHtml(k.file_id)}"
         ${k.file_id === selectedId ? 'aria-current="true"' : ''}>
       <span class="k1-partner">${escapeHtml(partnerTitle(k))}</span>
       <span class="k1-partnership">${escapeHtml(k.partnership_name || (k.problems.length ? '' : fileName(k)))}</span>
-      <span class="k1-status"><span class="chip chip-${status.kind}">${status.text}</span> ${count}</span>
-    </button></li>`;
+      <span class="k1-status"><span class="chip chip-${status.kind}">${status.text}</span></span>
+    </button> ${count}</li>`;
   }).join('') || '<li class="nothing">No K-1s need review.</li>';
 }
 
-const noteHtml = text => `<p class="note">${escapeHtml(text)}</p>`;
+const noteHtml = n => `<p class="note" tabindex="-1" data-warning="${escapeHtml(warningKey(n))}">${escapeHtml(n.message)}</p>`;
 
 // One editable value. data-shown is what the server holds: only a real change
 // from it is ever saved.
@@ -318,7 +427,7 @@ function fieldHtml(k, field, showEmpty) {
   return `<div class="field ${notes.length ? 'flagged' : ''}" data-field="${field.key}">
     <div class="field-label"><span class="item">${escapeHtml(field.item)}</span> <span>${escapeHtml(field.name)}</span></div>
     <div class="field-values">${lines}</div>
-    <div class="field-notes">${notes.map(n => noteHtml(n.message)).join('')}</div>
+    <div class="field-notes">${notes.map(noteHtml).join('')}</div>
   </div>`;
 }
 
@@ -329,20 +438,24 @@ function detailHtml(k) {
     <h2>${escapeHtml(partnerTitle(k))}</h2>
     <p>${facts}</p>
     <span class="chip chip-${status.kind}">${status.text}</span>
-  </header>`;
+  </header>${warningNavHtml(k)}`;
   if (k.problems.length) return head + k.problems.map(p => `<p class="message message-error">${escapeHtml(p)}</p>`).join('');
 
   const showEmpty = $('show-empty').checked;
-  const general = k.notes.filter(n => !n.field && !n.group).map(n => noteHtml(n.message)).join('');
-  return head + (general ? `<div class="group-notes">${general}</div>` : '') + GROUPS.map(g => {
+  const general = k.notes.filter(n => !n.field && !n.group).map(noteHtml).join('');
+  const sections = GROUPS.map(g => {
     const rows = FIELDS.filter(f => f.group === g.id).map(f => fieldHtml(k, f, showEmpty)).join('');
-    const notes = k.notes.filter(n => !n.field && n.group === g.id).map(n => noteHtml(n.message)).join('');
+    const notes = k.notes.filter(n => !n.field && n.group === g.id).map(noteHtml).join('');
     return `<section class="group" aria-labelledby="group-${g.id}">
       <h3 id="group-${g.id}">${escapeHtml(g.title)}</h3>
       ${notes ? `<div class="group-notes">${notes}</div>` : ''}
       ${rows || '<p class="nothing">Nothing filled in on this K-1.</p>'}
     </section>`;
-  }).join('');
+  });
+  // Side by side on a wide screen. The split is fixed, so a section never
+  // changes sides while someone is typing in it.
+  return `${head}${general ? `<div class="group-notes">${general}</div>` : ''}
+    <div class="columns"><div>${sections.slice(0, 3).join('')}</div><div>${sections.slice(3).join('')}</div></div>`;
 }
 
 let drawnId = null;      // the K-1 the pane is showing now
@@ -486,6 +599,8 @@ detail.addEventListener('keydown', e => {
 });
 
 detail.addEventListener('click', e => {
+  const jump = e.target.closest('[data-warning-step]');
+  if (jump) return goToWarning(Number(jump.dataset.warningStep));
   const open = e.target.closest('[data-open-code]');
   if (open) {
     addingCode.add(open.dataset.openCode);
@@ -498,6 +613,11 @@ detail.addEventListener('click', e => {
 });
 
 $('k1-list').addEventListener('click', e => {
+  const count = e.target.closest('[data-warnings-of]');
+  if (count) {
+    if (count.dataset.warningsOf !== selectedId) selectK1(count.dataset.warningsOf);
+    return goToWarning(0);
+  }
   const item = e.target.closest('[data-id]');
   if (!item) return;
   selectK1(item.dataset.id);
@@ -522,10 +642,67 @@ $('btn-to-export').addEventListener('click', async () => {
   $('export-summary').textContent = `${plural(readable, 'K-1')} ready to export.`;
   showMessage('export-warning', open
     ? `${plural(open, 'K-1')} still ${open === 1 ? 'needs' : 'need'} review. The Warnings sheet lists what to check.` : '');
+  if (exportChoice.picked === null) {
+    // "Let me choose" starts from what the default shows; ID numbers start
+    // ticked, because leaving them out has to be a decision.
+    exportChoice.picked = new Set(FIELDS.filter(f => f.is_id || k1s.some(k => {
+      const fv = f.key === 'tax_year' ? { value: k.tax_year } : k.fields[f.key];
+      return [fv || {}].flat().some(v => v.value);
+    })).map(f => f.key));
+  }
+  renderExport();
   showScreen('export');
 });
 
 // ── Export ─────────────────────────────────────────────────────
+// Kept until "Start over", also while going back and reading other files.
+const freshChoice = () => ({ layout: 'sheet', show: 'filled', picked: null });
+let exportChoice = freshChoice();
+let countsAsked = 0;
+
+async function renderExport() {
+  const { layout, show, picked } = exportChoice;
+  for (const value of ['sheet', 'tabs', 'files']) $(`layout-${value}`).checked = value === layout;
+  for (const value of ['filled', 'all', 'choose']) $(`show-${value}`).checked = value === show;
+  FIELDS.forEach(f => { $(`pick-${f.key}`).checked = picked.has(f.key); });
+  $('field-picker').hidden = show !== 'choose';
+
+  const query = `?layout=${layout}&show=${show}`
+    + (show === 'choose' ? `&fields=${FIELDS.filter(f => picked.has(f.key)).map(f => f.key).join(',')}` : '');
+  $('download-link').setAttribute('href', `/export${query}`);
+  $('download-link').textContent = layout === 'files' ? 'Download zip' : 'Download Excel';
+
+  const asked = ++countsAsked;
+  let counts;
+  try {
+    counts = await request(`/export/counts${query}`);
+  } catch {
+    counts = null;
+  }
+  if (asked !== countsAsked) return;   // a newer choice is on its way
+  $('export-counts').textContent = counts
+    ? `${plural(counts.shown, 'field')} visible, ${counts.hidden} hidden` : NOT_RESPONDING;
+  $('export-notes').textContent = !counts ? '' : [
+    counts.kept.length ? `Still visible because of a warning: ${counts.kept.join(', ')}.` : '',
+    counts.left_out.length ? `Left out of the file completely: ${counts.left_out.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
+$('export-form').addEventListener('change', e => {
+  const { name, value, checked, dataset } = e.target;
+  if (dataset.pick) exportChoice.picked[checked ? 'add' : 'delete'](dataset.pick);
+  else exportChoice[name] = value;
+  return renderExport();
+});
+$('btn-select-all').addEventListener('click', () => {
+  exportChoice.picked = new Set(FIELDS.map(f => f.key));
+  return renderExport();
+});
+$('btn-clear-fields').addEventListener('click', () => {
+  exportChoice.picked = new Set();
+  return renderExport();
+});
+
 $('btn-back').addEventListener('click', () => showScreen('review'));
 
 $('btn-start-over').addEventListener('click', async () => {
@@ -533,6 +710,8 @@ $('btn-start-over').addEventListener('click', async () => {
     await request('/reset', { method: 'POST' });
   } catch { /* the next upload resets again and reports any problem */ }
   selectedFiles = [];
+  filesRead = null;
+  exportChoice = freshChoice();
   fileNames = {};
   k1s = [];
   selectedId = null;
