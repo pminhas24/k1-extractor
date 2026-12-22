@@ -71,6 +71,48 @@ def test_a_pdf_with_several_k1s_becomes_one_file_with_an_overview():
     assert len(books) == 2
 
 
+def _books(layout, results):
+    """The saved workbook, or every workbook in the zip."""
+    data = _save(layout, Choice("filled"), results)
+    return list(_open_zip(data).values()) if layout == "files" else [load_workbook(io.BytesIO(data))]
+
+
+def _varied_k1s():
+    """Values, corrections, warnings, codes, hidden rows, several K-1s in a PDF, an unreadable one."""
+    fields = {"box_1": FieldValue("1,000", "high", corrected=True), "box_2": FieldValue("5", "low"),
+              "box_20": [MultiCodeField("Z", "12", "high")], "box_5": FieldValue("", "not_found")}
+    return [_k1(1, fields=fields, source_file="/tmp/x/both.pdf"), _k1(2, source_file="/tmp/x/both.pdf"),
+            *(_k1(i) for i in range(3, 6)), _k1(6, fields={}, errors=["PDF could not be opened"])]
+
+
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+def test_every_used_cell_has_a_font_name_and_size(layout):
+    sizes = set()
+    for wb in _books(layout, _varied_k1s()):
+        for ws in wb:
+            for cell in (c for row in ws.iter_rows() for c in row if c.value is not None or c.has_style):
+                assert cell.font.name == "Calibri", (ws.title, cell.coordinate)
+                assert cell.font.size == (16 if cell.coordinate == "A1" else 11), (ws.title, cell.coordinate)
+                sizes.add(cell.font.size)
+    assert sizes == {11, 16}
+
+
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+def test_values_and_status_are_indented_so_they_do_not_touch(layout):
+    seen = 0
+    for wb in _books(layout, _varied_k1s()):
+        for ws in (s for s in wb if s.title not in ("Overview", "Warnings")):
+            for row in ws.iter_rows(min_row=5):
+                if not (row[0].value or "").startswith(("On the form", "Item", "Box")):
+                    continue
+                values, status = (row[2:], []) if layout == "sheet" else (row[2:3], row[3:4])
+                for side, cells in (("right", values), ("left", status)):
+                    for cell in (c for c in cells if c.has_style):
+                        assert (cell.alignment.horizontal, cell.alignment.indent) == (side, 1), cell.coordinate
+                        seen += 1
+    assert seen > 50
+
+
 @pytest.mark.parametrize("layout", ["sheet", "tabs"])
 def test_every_sheet_prints_one_page_wide_with_frozen_headers(layout):
     for ws in reopen([_k1(i) for i in range(1, 6)], layout):

@@ -9,7 +9,7 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 731/731 passing (2026-12-22). Run it from a folder
+- **Last full `pytest` result:** 737/737 passing (2026-12-22). Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
 - **Last verifier verdict:** PASS on `feat/ui-and-excel-redesign`, 2026-12-22, at `fffae17`
   (three earlier rounds failed on ID-number removal and were corrected).

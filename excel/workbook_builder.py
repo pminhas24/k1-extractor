@@ -274,12 +274,23 @@ def field_counts(results: list, layout: str, choice: Choice) -> dict:
 
 # --------------------------------------------------------------------- writing cells
 
+def _font(size: int = 11, **style) -> Font:
+    """Always a name and a size: without them each program picks its own."""
+    return Font(name="Calibri", size=size, **style)
+
+
+# A small gap, so a value and the status beside it don't touch.
+_VALUE_SIDE = Alignment(horizontal="right", vertical="center", wrap_text=True, indent=1)
+_STATUS_SIDE = Alignment(horizontal="left", vertical="center", indent=1)
+
+
 class _Sheet:
     """A worksheet with this export's look. All text passes through write()."""
 
     def __init__(self, ws, redact, widths: list, landscape: bool = False):
         self.ws, self.redact, self.row = ws, redact, 0
         self.widths = widths
+        self.indented_from = 99      # the first column whose text is indented
         for i, width in enumerate(widths, start=1):
             ws.column_dimensions[get_column_letter(i)].width = width
         ws.sheet_view.showGridLines = False
@@ -303,28 +314,29 @@ class _Sheet:
         if isinstance(value, str) and value:
             cell.data_type = "s"
             cell.quotePrefix = value.startswith("=")
-        for name, setting in style.items():
+        for name, setting in {"font": _font(), **style}.items():
             setattr(cell, name, setting)
         return cell
 
     def line(self, text: str, size: int = 11, **font):
         self.row += 1
-        self.write(1, text, font=Font(size=size, **font), alignment=Alignment(vertical="center"))
+        self.write(1, text, font=_font(size=size, **font), alignment=Alignment(vertical="center"))
         self.ws.row_dimensions[self.row].height = size * 1.6
         return self.row
 
     def header(self, values: list, centered_from: int = 99):
         self.row += 1
         for i, value in enumerate(values, start=1):
-            self.write(i, value, font=Font(bold=True, color="FFFFFF"), fill=_HEADER, border=_BORDER,
-                       alignment=Alignment(wrap_text=True, vertical="center",
-                                           horizontal="right" if i >= centered_from else "left"))
+            self.write(i, value, font=_font(bold=True, color="FFFFFF"), fill=_HEADER, border=_BORDER,
+                       alignment=_VALUE_SIDE if i >= centered_from
+                       else Alignment(wrap_text=True, vertical="center", horizontal="left"))
         self.fit_height(values)
 
     def fit_height(self, values: list):
         """Rows with wrapped text get their height here, so every program shows it all."""
         lines = 1
-        for width, value in zip(self.widths, values):
+        for column, (width, value) in enumerate(zip(self.widths, values), start=1):
+            width -= 1.5 * (column >= self.indented_from)
             text = str(value)
             length = len(text) + 0.3 * sum(c.isupper() for c in text)    # capitals are wider
             if length > width * 1.05:
@@ -334,7 +346,7 @@ class _Sheet:
     def section(self, title: str, columns: int):
         self.row += 1
         for i in range(1, columns + 1):
-            self.write(i, title if i == 1 else None, font=Font(bold=True, color=_ACCENT), fill=_SECTION,
+            self.write(i, title if i == 1 else None, font=_font(bold=True, color=_ACCENT), fill=_SECTION,
                        border=Border(top=_THIN, bottom=_THIN))
         self.ws.row_dimensions[self.row].height = 18
 
@@ -345,9 +357,9 @@ class _Sheet:
             number = -abs(number)      # money out, whichever way the PDF prints it
         cell = self.write(
             column, text or BLANK if number is None else number, keep_ids=key in ID_FIELDS, border=_BORDER,
-            font=Font(color=_ACCENT, bold=True) if status == CORRECTED
-            else Font(color="000000" if text else "8A9896"),
-            alignment=Alignment(horizontal="right", vertical="center", wrap_text=True))
+            font=_font(color=_ACCENT, bold=True) if status == CORRECTED
+            else _font(color="000000" if text else "8A9896"),
+            alignment=_VALUE_SIDE)
         if number is not None:
             cell.number_format = "#,##0.00;(#,##0.00)" if isinstance(number, float) else "#,##0;(#,##0)"
         if status == CHECK:
@@ -374,14 +386,14 @@ class _Sheet:
             for row in rows:
                 self.row += 1
                 side = Alignment(vertical="center", wrap_text=True)
-                self.write(1, row.item, border=_BORDER, font=Font(color="5A6967"), alignment=side)
+                self.write(1, row.item, border=_BORDER, font=_font(color="5A6967"), alignment=side)
                 self.write(2, row.name, border=_BORDER, alignment=side)
                 for i, (text, status) in enumerate(row.cells):
                     self.value(3 + i, row.key, text, status)
                 shown = [row.item, row.name, *(text for text, _ in row.cells)]
                 if with_status:
                     status = row.cells[0][1]
-                    self.write(4, status, border=_BORDER, alignment=Alignment(vertical="center", indent=1),
+                    self.write(4, status, border=_BORDER, alignment=_STATUS_SIDE,
                                **({"fill": _AMBER} if status == CHECK else {}))
                     shown.append(status)
                 self.fit_height(shown)
@@ -409,6 +421,7 @@ def _count(n: int, thing: str) -> str:
 
 def _write_side_by_side(sheet: _Sheet, k1s: list, choice: Choice):
     ws = sheet.ws
+    sheet.indented_from = 3
     sheet.line("Schedule K-1 values", 16, bold=True)
     sheet.line(f"{_count(len(k1s), 'K-1')}. {CHECK_FIRST}")
     sheet.line("Amber: check against the PDF. Bold green: corrected by hand.", color="5A6967")
@@ -423,8 +436,8 @@ def _write_side_by_side(sheet: _Sheet, k1s: list, choice: Choice):
         sheet.header(["On the form", "Field", *(k.title for k in block)], centered_from=3)
         sheet.row += 1
         for i, text in enumerate(["", "Status", *(k.status for k in block)], start=1):
-            sheet.write(i, text, border=_BORDER, font=Font(bold=i > 2), fill=_AMBER if text == CHECK else _SECTION,
-                        alignment=Alignment(horizontal="right" if i > 2 else "left", vertical="center"))
+            sheet.write(i, text, border=_BORDER, font=_font(bold=i > 2), fill=_AMBER if text == CHECK else _SECTION,
+                        alignment=_VALUE_SIDE if i > 2 else Alignment(horizontal="left", vertical="center"))
         ws.row_dimensions[sheet.row].height = 18
         if not n:
             # With several blocks the names change on the way down, so only
@@ -435,24 +448,25 @@ def _write_side_by_side(sheet: _Sheet, k1s: list, choice: Choice):
         hidden += sheet.fields(_plan(block, choice), with_status=False)
     sheet.hide(hidden)
     sheet.row = note_row
-    sheet.write(1, _hidden_note(len(hidden)), font=Font(bold=True, color=_ACCENT))
+    sheet.write(1, _hidden_note(len(hidden)), font=_font(bold=True, color=_ACCENT))
 
 
 def _write_k1(sheet: _Sheet, k1: _K1, choice: Choice, names: dict):
     ws = sheet.ws
+    sheet.indented_from = 3
     sheet.line(k1.title, 16, bold=True)
     sheet.line(f"From {_file_label(k1.result, names)}", color="5A6967")
     sheet.line(CHECK_FIRST)
     note_row = sheet.line("")
     sheet.header(["On the form", "Field", "Value", "Status"])
-    ws.cell(sheet.row, 3).alignment = Alignment(horizontal="right", vertical="center")
+    ws.cell(sheet.row, 3).alignment = _VALUE_SIDE
     ws.freeze_panes = f"C{sheet.row + 1}"
-    ws.cell(sheet.row, 4).alignment = Alignment(vertical="center", indent=1)
+    ws.cell(sheet.row, 4).alignment = _STATUS_SIDE
     ws.print_title_rows = f"1:{sheet.row}"      # the partner's name is on every page
     hidden = sheet.fields(_plan([k1], choice), with_status=True)
     sheet.hide(hidden)
     sheet.row = note_row
-    sheet.write(1, _hidden_note(len(hidden)), font=Font(bold=True, color=_ACCENT))
+    sheet.write(1, _hidden_note(len(hidden)), font=_font(bold=True, color=_ACCENT))
 
 
 def _write_table(sheet: _Sheet, header: list, rows: list, empty: str):
@@ -496,7 +510,7 @@ def _write_overview(sheet: _Sheet, results: list, tabs: dict, choice: Choice, na
             cell = sheet.ws.cell(first + i, 1)
             target = tabs[id(r)].replace("'", "''")
             cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{target}'!A1")
-            cell.font = Font(color=_ACCENT, underline="single")
+            cell.font = _font(color=_ACCENT, underline="single")
 
 
 def _write_warnings(sheet: _Sheet, results: list, choice: Choice, names: dict):
