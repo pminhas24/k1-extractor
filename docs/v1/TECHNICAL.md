@@ -9,8 +9,8 @@ An accountant processing 100 Schedule K-1 (Form 1065) PDFs per tax season must m
 K-1 Extractor is a local-only Flask web app that:
 1. Accepts batch uploads of K-1 PDFs through a browser UI
 2. Extracts every IRS-defined field from each PDF using a 4-pass hybrid extraction engine
-3. Lets the accountant preview results, review low-confidence values (highlighted amber), and inline-edit corrections
-4. Exports a structured Excel workbook with a wide analysis view, per-partner drill-down sheets, a summary, and a warnings log
+3. Lets the accountant review one K-1 at a time, with each warning beside its field, and correct values
+4. Exports to Excel in one of three layouts, with a choice of visible fields and a warnings list
 
 Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy). No data leaves the machine. It ships two ways:
 
@@ -24,6 +24,7 @@ Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy
 ```
 k1-extractor/
 ├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
+├── form_labels.py                 What people see: form names, sections, plain-English warnings
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
 ├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
 ├── requirements.txt               Pinned dependencies: flask, pdfplumber, openpyxl, pytest
@@ -48,14 +49,14 @@ k1-extractor/
 │
 ├── excel/
 │   ├── __init__.py                Empty package marker
-│   └── workbook_builder.py        build_workbook(results) → openpyxl.Workbook with 4 sheet types
+│   └── workbook_builder.py        The three layouts, field choices, hidden rows and ID removal
 │
 ├── static/
-│   ├── css/app.css                Minimal layout: 4-screen SPA, status badges, amber/green/red cells
-│   └── js/app.js                  Upload, polling, preview table render, inline edit, export navigation
+│   ├── css/app.css                One accent color, system fonts, two-column Review on wide screens
+│   └── js/app.js                  Upload, Review and Export: progress, saving edits, warning navigation, export choices
 │
 ├── templates/
-│   └── index.html                 4 hidden <div> screens; shown/hidden by JS
+│   └── index.html                 The three steps; shown/hidden by JS
 │
 ├── tests/
 │   ├── conftest.py                make_word() helper + shared word-list fixtures
@@ -69,9 +70,16 @@ k1-extractor/
 │   ├── test_identity_fields.py    Names and SSN/TIN: long, blank, masked, address only
 │   ├── test_fillable_forms.py     Fillable PDFs that were not flattened
 │   ├── test_excel_numbers.py      Amounts are numeric cells, identifiers are text
-│   ├── test_click_away_edits.py   Preview edits: only real changes are saved
-│   ├── js_app.py, js/run_app.js   Run the real app.js under Node, if Node is installed
-│   ├── test_not_calibrated.py     "Not calibrated" labelling in results, app and Excel
+│   ├── test_export_layouts.py     Three layouts, 1/5/100 K-1s, hidden rows, SSN/EIN removal, names
+│   ├── xl.py                      Finds rows in a saved export by their form label
+│   ├── test_form_labels.py        Form names and plain-English warnings; /edit details
+│   ├── test_capital_recheck.py    Editing a capital amount checks the total again
+│   ├── test_file_picker.py        Upload screen: list, duplicates, failures
+│   ├── test_review_screen.py      Review screen: list, sections, warnings, saving, going back
+│   ├── test_export_screen.py      Export screen: layouts, fields, counts, remembered choices
+│   ├── test_click_away_edits.py   Review edits: only real changes are saved
+│   ├── js_app.py, js/             Run the real page and app.js under Node, if Node is installed
+│   ├── test_not_calibrated.py     "not_calibrated" in results; never shown to people
 │   ├── test_zero_value_bug.py     Zero values are never treated as missing
 │   ├── test_calibrate.py          calibrate.py produces usable bounds
 │   ├── test_port_selection.py     Free-port fallback
@@ -204,7 +212,7 @@ A filled field never just disappears: a field or page of fields that can't be re
 
 `load_bounds(tax_year, config_dir)` reads `config/bounds_{tax_year}.json`. Returns `None` if the file does not exist.
 
-**No-calibration fallback:** When `bounds is None`, nothing has been position-checked. Found values are labelled `confidence = "not_calibrated"` (not `"high"`), `not_found` and `low` stay as they are, and `calibrated = False` is set on the `ExtractionResult` and kept through `/preview` so `/export` can label it. No `low_confidence` warnings are emitted. The app shows a "Not calibrated" banner, and the Excel Summary sheet starts with a "Not calibrated" note.
+**No-calibration fallback:** When `bounds is None`, nothing has been position-checked. Found values are labelled `confidence = "not_calibrated"` (not `"high"`), `not_found` and `low` stay as they are, and `calibrated = False` is set on the `ExtractionResult` and kept through `/preview`. No `low_confidence` warnings are emitted. People never see this label: the app and every export ask them to check the values, whatever the tax year.
 
 **Warning semantics (as of the current codebase):**
 - `not_found` fields → stored in `FieldValue.confidence`; only the identity fields (partnership/partner name and EIN, partner type, entity type) also add `"not_found: {field_key} (expected on every K-1)"`
@@ -215,9 +223,9 @@ A filled field never just disappears: a field or page of fields that can't be re
 - Typed text that isn't an amount → `"{field_key}: found "SEE STMT", which is not one clear amount ..."`
 - Form fields that can't be read, or typed amounts no box claims → `"form_fields: ..."`
 
-Correcting a field by hand (`/edit`) removes that field's own warnings.
+Correcting a field by hand (`/edit`) removes that field's own warnings. Editing a `capital_*` field also reruns the orchestrator's `_capital_total_warning()`, so the `capital_account:` warning is removed, updated or added.
 
-Warnings are listed in the app under the preview table ("Check these by hand") and on the Excel Warnings sheet.
+`form_labels.review_notes(warnings, fields)` turns these strings into `{field, group, message}` notes in plain English. The Review screen shows each note beside its field, and the Warnings sheet lists them. A value still marked `low` with no warning of its own gets a general one. Field keys such as `box_14` never reach a person.
 
 ### How `field_map.py` Works
 
@@ -226,7 +234,7 @@ Each entry in `FIELD_MAP` is a dict with these keys:
 | Key | Type | Purpose |
 |---|---|---|
 | `label` | str | Exact IRS form label text used for `find_label_position()` token matching |
-| `display_name` | str | Human-readable column header used in Excel sheets |
+| `display_name` | str | Readable name. The screens and Excel use `form_labels.py` instead |
 | `section` | str | IRS section grouping (must be in `SECTIONS_ORDER`) |
 | `search_direction` | str | `"right"` or `"below"` — which search function to call |
 | `multi_code` | bool | Optional; `True` for boxes 11, 13, 14, 15, 17, 18, 19, 20 |
@@ -234,7 +242,7 @@ Each entry in `FIELD_MAP` is a dict with these keys:
 
 `BOX_20_CODES` maps letter codes (`"Z"`, `"AH"`, etc.) to their IRS description strings. Not currently used in extraction logic — it's a reference dictionary for potential future use in the Warnings sheet or UI tooltips.
 
-`SECTIONS_ORDER` is the ordered list of section names that controls the rendering order in per-partner Excel sheets.
+`SECTIONS_ORDER` is no longer used for display. `form_labels.GROUPS` sets the sections and their order on the screens and in Excel.
 
 ### How `calibrate.py` Generates `bounds_YYYY.json`
 
@@ -281,14 +289,15 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 | `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to `tempfile.mkdtemp()` |
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
-| `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated` |
-| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added). Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The preview only posts when the text really changed, and for multi-code cells only the codes that changed |
-| `GET /export` | — | — | Streams `k1_export.xlsx` as `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` attachment |
+| `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated`, plus `notes` and `problems`: the warnings and errors in plain English |
+| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"], ["occurrence"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added; `occurrence` picks one of several equal codes). Names and ID numbers are updated on the result too. Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The page only posts a value that really changed |
+| `GET /export` | `?layout=sheet\|tabs\|files&show=filled\|all\|choose&fields=box_1,...` | — | Streams `k1_export.xlsx`, or `k1_export.zip` for `files`. Defaults: `sheet`, `filled`. An unknown choice → 400 |
+| `GET /export/counts` | Same as `/export` | — | `{shown, hidden, left_out, kept}`: field counts, ID numbers left out, unticked fields that stay visible because of a warning |
 
 **Session state flow:**
 1. `/upload` → writes to `data["uploads"]`, sets `data["status"][fid] = "pending"`
 2. `/extract` → background thread updates `data["status"]` to `"extracting"`, then writes to `data["results"]` and sets final status
-3. `/status` → frontend polls this every 1 second until all statuses are non-pending/extracting
+3. `/status` → frontend polls this twice a second until all statuses are non-pending/extracting
 4. `/preview` → returns `data["results"].values()`
 5. `/edit` → mutates in-memory result dict (corrected values flow into export)
 6. `/export` → reads `data["results"]`, calls `_dict_to_result()` to reconstruct objects, builds workbook
@@ -301,69 +310,33 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 
 ## 5. Excel Output
 
-Built by `build_workbook(results)` in `excel/workbook_builder.py`. Uses openpyxl with no external styles file.
+Built in `excel/workbook_builder.py` with openpyxl.
 
-### Sheet 1 — Analysis
+| Function | Result |
+|---|---|
+| `build_workbook(results, layout, choice, names)` | One workbook: `"sheet"` (tab "K-1s") or `"tabs"` ("Overview" and a tab per K-1). Both end with "Warnings" |
+| `build_zip(results, choice, names)` | One workbook per PDF. A PDF with several K-1s also gets an Overview |
+| `field_counts(results, layout, choice)` | The counts for the Export screen |
 
-Wide analytical view: one row per partner, one column per field.
+`names` maps each `source_file` (a temporary path) to the file name the user knows.
 
-**Columns:** Partner Name, Partner EIN, Partnership Name, Partnership EIN, Tax Year, then all fields from `FIELD_MAP` in definition order — except the 4 identity fields (partnership_name, partnership_ein, partner_name, partner_ein) which are already in the first 5 columns and skipped in the field loop (`_ANALYSIS_SKIP_KEYS`).
+**One plan for everything:** `_plan(k1s, choice)` works out the rows for K-1s shown side by side: one K-1 on its own tab, up to four (`K1S_ACROSS`) in a block of the one-sheet layout. Writing and counting both use it, so the numbers on the screen match the file.
 
-**Column headers:** `display_name` from `FIELD_MAP` (human-readable, e.g., `"Box 1: Ordinary Business Income (Loss)"`).
+**Field choices** (`Choice`): `filled` hides a row that is empty for every K-1 in its block, `all` hides nothing, and `choose` hides the fields that aren't picked. A ticked field shows even when it is empty. A field with a warning is never hidden. A capital account total warning keeps all six capital rows visible.
 
-**Row fill:** Entire row colored green (clean), amber (any warnings), or red (any errors). Row 1 is bold header, no fill.
+**Hidden rows** have `hidden` and `outlineLevel = 1`, and the row after each group has `collapsed`. `sheet_format.outlineLevelRow = 1` makes Excel draw the 1 and 2 buttons. A section heading is hidden with its last field and counts in the note at the top.
 
-**Multi-code fields (boxes 11, 13, 14, 15, 17, 18, 19, 20):** Rendered as a single cell, semicolon-delimited: `"Z=12,000; AH=3,500"`. This one cell holds several amounts, so it is text; the partner sheets have each code as its own number.
+**Left-out ID numbers:** with `choose`, an unticked `partner_ein` or `partnership_ein` gets no row or column, not even a hidden one. `_Redactor` also replaces those numbers, and anything shaped like an SSN or EIN, in all other text in the file. Their warnings stay, without the number.
 
-**Amounts:** Written as real numbers by `_write_amount()` with the format `#,##0;(#,##0)`, or `#,##0.00;(#,##0.00)` when the form shows cents. `(7,500)` becomes `-7500`. The partner sheets do the same. Text that is not clearly one amount stays as typed. EINs, SSNs, tax year and the other `_TEXT_FIELD_KEYS` always stay text.
+**Values:** `_amount()` turns text that is clearly one amount into a number with the format `#,##0;(#,##0)`, with cents when printed. `capital_withdrawals` is always written negative. Each letter code has its own row. `form_labels.TEXT_FIELDS` stay text. All text goes through `_Sheet.write()`, which stores `=...` as text and removes control characters.
 
-**Text stays text:** Every row is written through `_append()`, so a value or filename starting with `=` is stored as text, never as a formula, and control characters are removed.
+**Status:** "Read from PDF", "Check" (amber) or "Corrected by hand". An empty, unflagged field has none.
 
-**Not-found fields:** Displayed as `"—"`.
+**Names:** tab and file names are unique ignoring case, and never hold anything shaped like an SSN or EIN.
 
-### Sheet 2 — Summary
+**Printing:** every sheet is fitted to one page wide. Overview and Warnings are landscape. Each block of the one-sheet layout starts a new page.
 
-One row per partner. Columns: Partner Name, Partner EIN, Partnership Name, Tax Year, Warnings, Errors.
-
-**Warning count:** `len(result.warnings)` — counts every warning on the result.
-
-**Row fill:** Same green/amber/red logic as Analysis.
-
-**Calibration note row:** When any result is uncalibrated, row 1 is a merged A1:F1 italic note starting `"Not calibrated: there is no calibration file for this tax year..."`. The header and data rows start at row 2.
-
-**Note on `calibrated` detection in `build_workbook()`:**
-```python
-calibrated = not results or all(getattr(r, "calibrated", True) for r in results)
-```
-Shows the note when any result is uncalibrated.
-
-### Sheets 3 to N — Per-Partner Drill-Down
-
-One sheet per partner, named by `result.partner_name` (or filename fallback), truncated to 28 chars to leave room for dedup suffix (Excel's sheet name limit is 31 chars). Duplicate names get ` (1)`, ` (2)` suffixes. `_INVALID_SHEET_RE` strips characters Excel prohibits (`[\\/:?*\[\]]`).
-
-**Layout:** Three columns: Field, Value, Confidence. Sections render as bold section-header rows (e.g., `── Income / Loss ──`). Each field in a section is one row. Confidence reads High, Low (check), Not found, Not calibrated, or Corrected by hand.
-
-**Multi-code boxes:** Each code gets its own row labeled with the box's display name and code, e.g. `"  Box 20: Other Information Code Z"`.
-
-**Amber highlighting:** confidence `"low"` and not corrected by hand → value cell gets `_AMBER` fill, for single values and for each code. Not-found fields show `"—"` with no fill.
-
-### Last Sheet — Warnings
-
-Lists all warnings and errors across all results.
-
-**Columns:** Source File (basename only, not full path), Field, Issue.
-
-**Warning rows:** `[filename, "low_confidence: box_14", ""]`
-
-**Error rows:** `[filename, "ERROR", error_message]` — error message cell gets `_RED` fill.
-
-### Color Constants
-
-```python
-_AMBER = PatternFill("solid", fgColor="FFD966")   # amber — low confidence
-_GREEN = PatternFill("solid", fgColor="C6EFCE")   # green — clean
-_RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
-```
+**Freezing:** labels and headers stay in view. With more than one block, the one-sheet layout freezes only the title and labels, because the partner names change on the way down.
 
 ---
 
@@ -401,7 +374,7 @@ _RED   = PatternFill("solid", fgColor="FFC7CE")   # red — error
    - `section`: must be an existing value in `SECTIONS_ORDER`, or add a new section to that list
    - `search_direction`: `"right"` for most fields; `"below"` for multi-line text blocks
 2. If the field has sub-codes (like Box 20), set `"multi_code": True` and add handling in the orchestrator's `_extract_fields()` loop.
-3. If the new field needs to be excluded from the duplicate-column check in the Analysis sheet, add it to `_ANALYSIS_SKIP_KEYS` in `workbook_builder.py`.
+3. Fields named `box_*`, `capital_*` or `liability_*` are placed by `form_labels.py`. Add any other field to `_ITEMS` and `GROUPS` there.
 4. Re-run `calibrate.py` on a fresh set of sample PDFs to add the new field to the bounds config.
 5. Add tests in `tests/test_field_map.py` (field key present check) and `tests/test_field_extractor.py` if the extraction logic differs.
 
