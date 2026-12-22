@@ -12,9 +12,9 @@ from calibrate import calibrate
 from excel.workbook_builder import build_workbook
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.orchestrator import extract_all_k1s, extract_k1
+from tests.js_app import k1, needs_node, run_app, value
 
 PDF_DIR = os.path.join(os.path.dirname(__file__), "pdfs")
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _uncalibrated(path, tmp_path):
@@ -130,14 +130,14 @@ def test_preview_and_export_carry_not_calibrated(client):
     assert box1[2] == "Not calibrated"
 
 
-def test_ui_shows_not_calibrated_label():
-    from app import app as flask_app
-    html = flask_app.test_client().get("/").get_data(as_text=True)
-    assert 'id="calibration-banner"' in html
-    with open(os.path.join(REPO_DIR, "static", "js", "app.js"), encoding="utf-8") as f:
-        js = f.read()
-    assert "not_calibrated" in js
-    assert "Not calibrated" in js
+@needs_node
+@pytest.mark.parametrize("calibrated, shown", [
+    (False, "Please check these values against the PDF before using them."), (True, None)])
+def test_review_screen_asks_to_check_uncalibrated_values(calibrated, shown):
+    out = run_app(preview=[k1(calibrated=calibrated,
+                              fields={"box_1": value("45,230", "not_calibrated")})])
+    assert out["messages"]["check-banner"] == shown
+    assert "calibrat" not in (out["detailHtml"] + out["listHtml"]).lower()
 
 
 def test_excel_labels_a_hand_corrected_value_as_corrected():

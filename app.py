@@ -15,27 +15,7 @@ from extractor.orchestrator import extract_all_k1s
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from excel.workbook_builder import build_workbook
-
-# Columns shown by default in the preview table -- the rest are available in the
-# field-filter panel but start unchecked so the table isn't overwhelming on first view.
-_DEFAULT_VISIBLE_FIELDS = frozenset({
-    "partner_name", "partnership_name", "tax_year",
-    "box_1", "box_5", "box_9a", "box_12", "box_20", "capital_ending",
-})
-
-
-def _field_options() -> list:
-    """All extractable fields (~40 from FIELD_MAP plus tax_year), single source of
-    truth for both the field-filter checkboxes and the preview table's columns --
-    replaces the old hand-maintained 7-field list."""
-    options = [{"key": "tax_year", "label": "Tax Year", "default": True}]
-    for key, field_def in FIELD_MAP.items():
-        options.append({
-            "key": key,
-            "label": field_def["display_name"],
-            "default": key in _DEFAULT_VISIBLE_FIELDS,
-        })
-    return options
+from form_labels import GROUPS, field_options, problem_text, review_notes
 
 # A PyInstaller onefile exe extracts bundled data (templates/, static/) into a
 # temp dir at sys._MEIPASS -- Flask's default template/static path resolution
@@ -48,6 +28,8 @@ app = Flask(
     static_folder=os.path.join(_APP_ROOT, "static"),
 )
 app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(24))
+
+_IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "partnership_ein"})
 
 # In-memory session store keyed by session UUID.
 _sessions: dict = {}
@@ -132,7 +114,8 @@ def _dict_to_result(d: dict):
 
 @app.route("/")
 def index():
-    return render_template("index.html", field_options=_field_options())
+    return render_template("index.html", field_options=field_options(),
+                           groups=[{"id": gid, "title": title} for gid, title, _ in GROUPS])
 
 
 @app.route("/reset", methods=["POST"])
@@ -220,7 +203,14 @@ def status():
 def preview():
     data = _get_session()
     return jsonify([
-        {**result, "file_id": fid} for fid, result in data["results"].items()
+        {
+            **result,
+            "file_id": fid,
+            # The same warnings and errors in plain English, tied to their field.
+            "notes": review_notes(result),
+            "problems": [problem_text(e) for e in result["errors"]],
+        }
+        for fid, result in data["results"].items()
     ])
 
 
@@ -241,20 +231,29 @@ def edit():
         return jsonify({"error": "unknown file_id or field_key"}), 404
 
     fv = result["fields"][field_key]
+    code = body.get("code")
+    if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
+        # The box's label wasn't found on the PDF, so it has no list of codes yet.
+        fv = result["fields"][field_key] = []
     if isinstance(fv, list):
-        code = body.get("code")
         if not code:
             return jsonify({"error": f"'{field_key}' is a multi-code field; 'code' is required"}), 400
-        for mc in fv:
-            if mc["code"] == code:
-                mc["value"] = new_value
-                mc["corrected"] = True
-                break
+        same_code = [mc for mc in fv if mc["code"] == code]
+        # A PDF can print one code twice; "occurrence" says which one was edited.
+        occurrence = body.get("occurrence", 0)
+        if same_code:
+            if not isinstance(occurrence, int) or not 0 <= occurrence < len(same_code):
+                return jsonify({"error": "unknown occurrence of this code"}), 404
+            same_code[occurrence]["value"] = new_value
+            same_code[occurrence]["corrected"] = True
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
     else:
         fv["value"] = new_value
         fv["corrected"] = True
+        # Names and ID numbers are also kept on the result itself (headings, Excel).
+        if field_key in _IDENTITY_KEYS:
+            result[field_key] = new_value
 
     # A value corrected by hand has been checked by a person, so its own
     # warnings (Item G unreadable, low confidence, more than one amount, ...)

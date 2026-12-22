@@ -8,68 +8,93 @@
 </head>
 <body>
 
-<!-- Screen 1: Upload -->
-<div id="screen-upload" class="screen active">
-  <h1>K-1 Extractor</h1>
-  <p class="subtitle">Drop your Schedule K-1 PDFs below, then click Process.</p>
-  <div id="drop-zone">
-    <p>Drag &amp; drop PDFs here</p>
-    <p>or</p>
-    <label class="btn-secondary">
-      Browse Files
-      <input type="file" id="file-input" multiple accept=".pdf" style="display:none" />
+<header class="topbar">
+  <span class="brand">K-1 Extractor</span>
+  <nav aria-label="Progress">
+    <ol class="steps">
+      <li id="step-upload" aria-current="step"><span class="step-number">1</span>Upload</li>
+      <li id="step-review"><span class="step-number">2</span>Review</li>
+      <li id="step-export"><span class="step-number">3</span>Export</li>
+    </ol>
+  </nav>
+</header>
+
+<!-- Step 1: Upload -->
+<main id="screen-upload" class="screen narrow">
+  <h1 tabindex="-1">Turn K-1 PDFs into Excel</h1>
+  <p class="lead">Your files never leave this computer.</p>
+
+  <div id="upload-error" class="message message-error" role="alert" hidden></div>
+
+  <div id="upload-picker">
+    <button type="button" id="drop-zone">
+      <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor"
+           stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 5H11a2 2 0 0 0-2 2v26a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V13z" />
+        <path d="M23 5v8h8M20 29V19M16 23l4-4 4 4" />
+      </svg>
+      <span class="drop-title">Drop K-1 PDFs here, or click to choose</span>
+      <span class="drop-hint">One PDF can hold several K-1s</span>
+    </button>
+    <input type="file" id="file-input" multiple accept=".pdf" hidden />
+    <input type="file" id="folder-input" accept=".pdf" webkitdirectory multiple hidden />
+    <button type="button" id="btn-folder" class="btn-link">Choose a whole folder instead</button>
+
+    <p id="upload-note" class="message" role="status" hidden></p>
+    <ul id="file-list" class="file-list" aria-label="Chosen files"></ul>
+    <button type="button" id="btn-process" class="btn btn-primary" hidden>Read PDFs</button>
+  </div>
+
+  <div id="upload-progress" hidden>
+    <p id="progress-text" role="status"></p>
+    <progress id="progress-bar" aria-labelledby="progress-text" value="0" max="1"></progress>
+    <ul id="progress-list" class="file-list" aria-label="Progress by file"></ul>
+  </div>
+</main>
+
+<!-- Step 2: Review -->
+<main id="screen-review" class="screen" hidden>
+  <div class="review-head">
+    <h1 tabindex="-1">Review</h1>
+    <label class="switch">
+      <input type="checkbox" id="show-empty" role="switch" />
+      <span class="switch-track" aria-hidden="true"></span>
+      Show empty boxes
     </label>
-    <label class="btn-secondary" style="margin-top:8px">
-      Browse Folder
-      <input type="file" id="folder-input" accept=".pdf"
-             webkitdirectory multiple style="display:none" />
-    </label>
-    <p class="note">Use Chrome or Edge for folder upload support.</p>
+    <button type="button" id="btn-to-export" class="btn btn-primary">Continue to export</button>
   </div>
-  <ul id="file-list"></ul>
-  <button id="btn-process" class="btn-primary" disabled>Process</button>
-</div>
+  <p id="check-banner" class="message" hidden>Please check these values against the PDF before using them.</p>
+  <p id="review-alert" class="message message-error" role="alert" hidden></p>
+  <p id="save-status" class="visually-hidden" role="status"></p>
 
-<!-- Screen 2: Processing -->
-<div id="screen-processing" class="screen">
-  <h1>Processing</h1>
-  <ul id="progress-list"></ul>
-  <button id="btn-to-preview" class="btn-primary" disabled>View Results</button>
-</div>
-
-<!-- Screen 3: Preview & Filter -->
-<div id="screen-preview" class="screen">
-  <h1>Preview &amp; Filter</h1>
-  <p id="calibration-banner" hidden>
-    <strong>Not calibrated:</strong> there is no calibration file for this tax year,
-    so values have not been position-checked. Review them against the PDF, or run
-    calibrate.py to turn on confidence checks.
-  </p>
-  <div id="field-filter">
-    <strong>Show fields:</strong>
-    {% for f in field_options %}
-    <label><input type="checkbox" class="col-toggle" data-col="{{ f.key }}" {% if f.default %}checked{% endif %}> {{ f.label }}</label>
-    {% endfor %}
+  <div class="review-panes">
+    <section class="k1-pane" aria-label="K-1s">
+      <div class="filter" role="group" aria-label="Which K-1s to list">
+        <button type="button" id="filter-all" aria-pressed="true">All</button>
+        <button type="button" id="filter-review" aria-pressed="false">Needs review</button>
+      </div>
+      <ul id="k1-list"></ul>
+    </section>
+    <section id="k1-detail" aria-label="Selected K-1"></section>
   </div>
-  <div id="table-container"></div>
-  <div id="warnings-panel" hidden>
-    <strong>Check these by hand:</strong>
-    <ul id="warnings-list"></ul>
-  </div>
-  <button id="btn-to-export" class="btn-primary">Export to Excel</button>
-</div>
+</main>
 
-<!-- Screen 4: Export -->
-<div id="screen-export" class="screen">
-  <h1>Export</h1>
-  <p>Your workbook is ready.</p>
-  <a id="download-link" href="/export" class="btn-primary">Download Excel</a>
-  <br/>
-  <button id="btn-start-over" class="btn-secondary" style="margin-top:16px">Start Over</button>
-</div>
+<!-- Step 3: Export -->
+<main id="screen-export" class="screen narrow" hidden>
+  <h1 tabindex="-1">Export to Excel</h1>
+  <p id="export-summary" class="lead"></p>
+  <p id="export-warning" class="message" hidden></p>
+  <p><a id="download-link" href="/export" class="btn btn-primary">Download Excel</a></p>
+  <div class="export-actions">
+    <button type="button" id="btn-back" class="btn">Back to review</button>
+    <button type="button" id="btn-start-over" class="btn">Start over with new files</button>
+  </div>
+  <p class="drop-hint">Starting over clears these K-1s and any corrections you made.</p>
+</main>
 
 <script>
   window.FIELD_OPTIONS = {{ field_options | tojson }};
+  window.FIELD_GROUPS = {{ groups | tojson }};
 </script>
 <script src="/static/js/app.js"></script>
 </body>

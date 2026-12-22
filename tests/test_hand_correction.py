@@ -4,6 +4,8 @@ import io
 import pytest
 from openpyxl import load_workbook
 
+from tests.js_app import k1, needs_node, run_app, value
+
 
 @pytest.fixture
 def client():
@@ -65,13 +67,13 @@ def test_last_warning_cleared_makes_the_row_clean_in_excel(client):
     assert wb["Analysis"]["A2"].fill.fgColor.rgb.endswith("C6EFCE")
 
 
-def test_preview_cell_for_a_corrected_value_is_not_amber():
-    import os
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, "static", "js", "app.js"), encoding="utf-8") as f:
-        js = f.read()
-    assert "fv.corrected" in js
-    assert "corrected: 'Corrected by hand'" in js
+@needs_node
+def test_a_corrected_value_is_not_flagged_on_the_review_screen():
+    out = run_app(preview=[k1(fields={"partner_type": value("Limited partner", "low", corrected=True)})])
+    field = out["fields"]["partner_type"]
+    assert not field["flagged"]
+    assert field["values"][0]["state"] == ["corrected"]
+    assert field["valueNotes"] == ["Corrected by hand"]
 
 
 def _partner_row(client, label):

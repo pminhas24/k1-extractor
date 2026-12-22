@@ -5,7 +5,7 @@ from openpyxl import load_workbook
 
 from excel.workbook_builder import build_workbook
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
-from tests.js_app import needs_node, run_app
+from tests.js_app import k1, needs_node, run_app, value
 
 FORMULA = '=HYPERLINK("file:///x","Test Partner")'
 HTML = '<img src=x onerror="steal()">'
@@ -51,18 +51,22 @@ def test_control_characters_do_not_break_the_export():
 
 @needs_node
 def test_extracted_values_are_shown_as_text_not_html():
-    out = run_app(
-        options=[{"key": k, "label": k} for k in ("partner_name", "entity_type", "box_20")],
-        preview=[{"file_id": "f1", "partner_name": HTML, "warnings": [], "fields": {
-            "entity_type": {"value": HTML + " & 'co'", "confidence": "high"},
-            "box_20": [{"code": "Z", "value": HTML, "confidence": "high"}],
-        }}])
-    assert "<img" not in out["tableHtml"]
-    assert [c["text"] for c in out["cells"]] == [HTML, HTML + " & 'co'", "Z=" + HTML]
+    out = run_app(preview=[k1(
+        partner_name=HTML, partnership_name=HTML,
+        notes=[("entity_type", HTML), (None, HTML), (None, "capital", HTML)],
+        fields={"partner_name": value(HTML), "entity_type": value(HTML + " & 'co'"),
+                "box_1": value(HTML), "box_20": [value(HTML, code="Z")]})])
+    assert "<img" not in out["detailHtml"] + out["listHtml"]
+    shown = {key: f["values"][0]["value"] for key, f in out["fields"].items() if f["values"]}
+    assert shown["partner_name"] == shown["box_1"] == shown["box_20"] == HTML
+    assert shown["entity_type"] == HTML + " & 'co'"
+    assert out["fields"]["entity_type"]["notes"] == [HTML]
 
 
 @needs_node
 def test_file_names_are_shown_as_text_not_html():
-    out = run_app(files=[HTML + ".pdf"])
-    (row,) = out["progressHtml"]
-    assert "<img" not in row and "&lt;img" in row
+    name = HTML + ".pdf"
+    out = run_app(files=[name], preview=[k1(partner_name="", problems=["Unreadable"]), k1("f2")])
+    for html in (out["fileListHtml"], out["progressHtml"], out["listHtml"], out["detailHtml"]):
+        assert "<img" not in html and "&lt;img" in html
+    assert name in out["messages"]["review-alert"]
