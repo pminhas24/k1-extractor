@@ -9,12 +9,16 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 503/503 passing (2026-12-22). Run it from a folder
+- **Last full `pytest` result:** 571/571 passing (2026-12-22). Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
 - **Last verifier verdict:** PASS on the three fixes of `fix/identity-and-small-amounts`,
   2026-12-21, at `fc59602` (three earlier rounds failed and were corrected). The
   branch is stacked on PR #6 (`63f28c8`), whose six fixes also passed.
-- **Next action:** none pending. If new bugs or GOAL.md items surface, resume the same
+- **In progress (2026-12-22):** `feat/ui-and-excel-redesign`. Part 1 (screens) is committed
+  and waits for the user's look; not yet run past the verifier. Part 2 (Excel layouts,
+  field choices, docs) is not started. USER_GUIDE.md and TECHNICAL.md still describe the
+  old screens.
+- **Next action:** wait for the user's go-ahead for Part 2. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
 - **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
   question is Item G, answered with checkboxes. `partner_type` now reads it with
@@ -157,6 +161,16 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   net income + other - withdrawals != ending, a `capital_account:` warning shows both
   totals. Withdrawals count as positive whether printed 7,500 or (7,500). Values are
   never changed.
+
+- 2026-12-22: `form_labels.py` is the only place that turns field keys and extractor
+  warnings into words for people. `/preview` adds `notes` ({field, group, message}) and
+  `problems`; raw `warnings` and `errors` stay as they were.
+- 2026-12-22: The Review screen redraws after each save. `renderDetail` keeps text being
+  typed, focus and scroll, but only for the same K-1, and waits for the mouse button to be
+  released. `tests/js/fake_page.js` runs the real template and `app.js` under Node.
+- 2026-12-22: Known gap: correcting a capital amount does not clear or recompute the
+  `capital_account:` warning. A PDF with no readable text comes back as an empty K-1,
+  not an error; the Review screen explains it.
 
 ## Lessons
 
