@@ -1,4 +1,6 @@
 import re
+from decimal import Decimal, InvalidOperation
+
 import pdfplumber
 
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
@@ -81,6 +83,50 @@ def _placed_amounts(words: list) -> tuple:
     return list(dict.fromkeys(amounts)), unread
 
 
+_CAPITAL_KEYS = ("capital_beginning", "capital_contributions", "capital_net_income",
+                 "capital_other", "capital_withdrawals", "capital_ending")
+
+
+def _amount_number(text: str):
+    """A printed amount as a Decimal: (1,234) and -1,234 are negative. None if unreadable."""
+    text = text.strip().replace("$", "").replace(",", "")
+    negative = text.startswith("(") and text.endswith(")")
+    text = text.strip("()")
+    if text.startswith("-"):
+        negative, text = True, text[1:]
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        return None
+    if not number.is_finite():
+        return None
+    return -number if negative else number
+
+
+def _capital_total_warning(fields: dict) -> str:
+    """A warning when all six capital amounts were read and don't add up.
+
+    beginning + contributions + net income + other - withdrawals should equal
+    ending. Withdrawals are subtracted whether printed as 7,500 or (7,500). The
+    values themselves are never changed."""
+    numbers = []
+    for key in _CAPITAL_KEYS:
+        fv = fields.get(key)
+        if not isinstance(fv, FieldValue) or not fv.value:
+            return ""
+        number = _amount_number(fv.value)
+        if number is None:
+            return ""
+        numbers.append(number)
+    beginning, contributions, net_income, other, withdrawals, ending = numbers
+    total = beginning + contributions + net_income + other - abs(withdrawals)
+    if total == ending:
+        return ""
+    return (f"capital_account: beginning + contributions + net income + other - withdrawals "
+            f"comes to {total:,}, but the ending capital account is {ending:,}. The amounts "
+            f"are shown as printed. Check the PDF.")
+
+
 def _confidence(field_key: str, label_bbox: dict, bounds: dict | None, warnings: list) -> str:
     # Coordinate validation: only when a calibration file exists.
     # Without calibration, skip validation and treat all values as high confidence.
@@ -135,7 +181,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     # nearest label just above it, within its own column. Labels' own words
     # ("179", "1250") and check marks are never amounts.
     mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS}
-    placed = place_amounts(all_words, found_labels,
+    placed, unclear = place_amounts(all_words, found_labels,
                            exclude_word_ids=structural_ids | mark_ids,
                            limits=right_limits)
 
@@ -212,10 +258,31 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         if field_key not in _NON_AMOUNT_FIELDS:
             # Amount field: use the amount words placed under this label.
             claimed_ids.update(id(w) for w in placed.get(field_key, []))
+            claimed_ids.update(id(w) for w in unclear.get(field_key, []))
             box_words = placed.get(field_key, [])
             doubtful = doubtful_small_numbers(
                 box_words, printed_words, label_bbox, right_limits[field_key],
                 own_number=field_key.removeprefix("box_"), label_ids=structural_ids)
+            # An amount near a capital or liability row but not on its line
+            # (or on two rows' lines at once) could be this row's or the next
+            # one's: never guessed. Beside a clear amount of this row, a
+            # doubtful small number there (a page number, a check mark) is not
+            # an amount.
+            near = unclear.get(field_key, [])
+            if near and any(w not in doubtful for w in box_words):
+                not_amounts = doubtful_small_numbers(
+                    near, printed_words, label_bbox, right_limits[field_key],
+                    own_number="", label_ids=structural_ids)
+                near = [w for w in near if w not in not_amounts]
+            if near:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                found = [w["text"] for w in box_words + near]
+                warnings.append(
+                    f"{field_key}: found {', '.join(found)} close to this row but not clearly "
+                    f"on its line, so it may belong to the row next to it. Check the PDF "
+                    f"and enter it by hand."
+                )
+                continue
             if doubtful and len(doubtful) == len(box_words):
                 fields[field_key] = FieldValue(value="", confidence="low")
                 warnings.append(
@@ -307,6 +374,10 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         confidence = _confidence(field_key, label_bbox, bounds, warnings)
 
         fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
+
+    total_warning = _capital_total_warning(fields)
+    if total_warning:
+        warnings.append(total_warning)
 
     # A dollar amount typed into a field that no box above claimed (Box 21, or a
     # layout this app doesn't know) must not vanish without a word.

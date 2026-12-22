@@ -228,3 +228,22 @@ def test_the_totals_warning_is_on_a_pdf(tmp_path):
     assert {k: _value(result, k) for k in CAPITAL} == {**CAPITAL, "capital_ending": "40,000"}
     (warning,) = _capital_warnings(result.warnings)
     assert "49,550" in warning and "40,000" in warning
+
+
+def test_a_page_number_under_a_clear_ending_amount_is_ignored():
+    """Beside the row's own clear amount, a lone page number below it is not an amount."""
+    words = (_row(740, (36, "Ending capital account"), (300, "10,000"))
+             + _row(752, (300, "2")))
+    fields, warnings = _extract_fields(words, None)
+    assert fields["capital_ending"].value == "10,000"
+    assert not [w for w in warnings if w.startswith("capital_ending:")]
+
+
+def test_a_clear_amount_under_a_row_with_its_own_amount_is_flagged():
+    """A second real amount just under the last row could be that row's: not guessed."""
+    words = (_row(740, (36, "Ending capital account"), (300, "10,000"))
+             + _row(752, (300, "9,000")))
+    fields, warnings = _extract_fields(words, None)
+    assert (fields["capital_ending"].value, fields["capital_ending"].confidence) == ("", "low")
+    (warning,) = [w for w in warnings if w.startswith("capital_ending:")]
+    assert "10,000" in warning and "9,000" in warning

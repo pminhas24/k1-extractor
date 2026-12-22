@@ -19,6 +19,13 @@ AMOUNTS = {k: f"{i + 1},{i + 101}" for i, k in enumerate(
     [k for k, names in gen.FORM_2025_FIELDS.items() if isinstance(names, str)
      and k != "box_21" and (k.startswith(("box_", "capital_")) or k in (
          "liability_nonrecourse", "liability_qualified_nonrecourse", "liability_recourse"))])}
+# The capital account adds up (40,100 + 6,200 + 13,300 + 1,400 - 8,500 = 52,500),
+# so its totals check has nothing to flag; every amount is still unique.
+AMOUNTS.update({
+    "capital_beginning": "40,100", "capital_contributions": "6,200",
+    "capital_net_income": "13,300", "capital_other": "1,400",
+    "capital_withdrawals": "8,500", "capital_ending": "52,500",
+})
 CODES = {k: [("A", f"{i + 1},301"), ("ZZ", f"({i + 1},402)")] for i, k in enumerate(
     [k for k, names in gen.FORM_2025_FIELDS.items() if isinstance(names, list)])}
 
