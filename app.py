@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import sys
 import shutil
 import uuid
@@ -11,31 +12,13 @@ from flask import (
     Flask, request, jsonify, session, send_file, render_template
 )
 from werkzeug.utils import secure_filename
-from extractor.orchestrator import extract_all_k1s
+from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
-from excel.workbook_builder import build_workbook
-
-# Columns shown by default in the preview table -- the rest are available in the
-# field-filter panel but start unchecked so the table isn't overwhelming on first view.
-_DEFAULT_VISIBLE_FIELDS = frozenset({
-    "partner_name", "partnership_name", "tax_year",
-    "box_1", "box_5", "box_9a", "box_12", "box_20", "capital_ending",
-})
-
-
-def _field_options() -> list:
-    """All extractable fields (~40 from FIELD_MAP plus tax_year), single source of
-    truth for both the field-filter checkboxes and the preview table's columns --
-    replaces the old hand-maintained 7-field list."""
-    options = [{"key": "tax_year", "label": "Tax Year", "default": True}]
-    for key, field_def in FIELD_MAP.items():
-        options.append({
-            "key": key,
-            "label": field_def["display_name"],
-            "default": key in _DEFAULT_VISIBLE_FIELDS,
-        })
-    return options
+from excel.workbook_builder import (
+    ALL_FIELDS, LAYOUTS, Choice, build_workbook, build_zip, field_counts, workbook_bytes
+)
+from form_labels import GROUPS, field_options, problem_text, review_notes
 
 # A PyInstaller onefile exe extracts bundled data (templates/, static/) into a
 # temp dir at sys._MEIPASS -- Flask's default template/static path resolution
@@ -48,6 +31,8 @@ app = Flask(
     static_folder=os.path.join(_APP_ROOT, "static"),
 )
 app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(24))
+
+_IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "partnership_ein"})
 
 # In-memory session store keyed by session UUID.
 _sessions: dict = {}
@@ -132,7 +117,8 @@ def _dict_to_result(d: dict):
 
 @app.route("/")
 def index():
-    return render_template("index.html", field_options=_field_options())
+    return render_template("index.html", field_options=field_options(),
+                           groups=[{"id": gid, "title": title} for gid, title, _ in GROUPS])
 
 
 @app.route("/reset", methods=["POST"])
@@ -157,7 +143,9 @@ def upload():
         safe_name = secure_filename(f.filename) or "upload.pdf"
         path = os.path.join(tmp_dir, safe_name)
         f.save(path)
-        data["uploads"][fid] = {"path": path, "name": safe_name}
+        # The name the user knows the file by: safe_name can differ from it.
+        label = re.split(r"[\\/]", f.filename or "")[-1] or safe_name
+        data["uploads"][fid] = {"path": path, "name": safe_name, "label": label}
         data["status"][fid] = "pending"
         file_ids.append(fid)
     return jsonify({"file_ids": file_ids})
@@ -197,7 +185,7 @@ def extract():
             except Exception as exc:
                 data["status"][fid] = "error"
                 data["results"][fid] = {
-                    "source_file": upload_info["name"],
+                    "source_file": upload_info["path"],
                     "partner_name": "", "partner_ein": "",
                     "partnership_name": "", "partnership_ein": "",
                     "tax_year": "unknown", "vendor": "unknown",
@@ -220,8 +208,24 @@ def status():
 def preview():
     data = _get_session()
     return jsonify([
-        {**result, "file_id": fid} for fid, result in data["results"].items()
+        {
+            **result,
+            "file_id": fid,
+            # The same warnings and errors in plain English, tied to their field.
+            "notes": review_notes(result["warnings"], result["fields"]),
+            "problems": [problem_text(e) for e in result["errors"]],
+        }
+        for fid, result in data["results"].items()
     ])
+
+
+def _recheck_capital_total(result: dict) -> None:
+    """Redo the extractor's own capital account check after an amount is edited."""
+    result["warnings"] = [w for w in result["warnings"] if not w.startswith("capital_account:")]
+    warning = _capital_total_warning(_dict_to_result(result).fields)
+    if warning:
+        # No longer true once an amount has been typed in by hand.
+        result["warnings"].append(warning.replace("The amounts are shown as printed. ", ""))
 
 
 @app.route("/edit", methods=["POST"])
@@ -241,20 +245,29 @@ def edit():
         return jsonify({"error": "unknown file_id or field_key"}), 404
 
     fv = result["fields"][field_key]
+    code = body.get("code")
+    if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
+        # The box's label wasn't found on the PDF, so it has no list of codes yet.
+        fv = result["fields"][field_key] = []
     if isinstance(fv, list):
-        code = body.get("code")
         if not code:
             return jsonify({"error": f"'{field_key}' is a multi-code field; 'code' is required"}), 400
-        for mc in fv:
-            if mc["code"] == code:
-                mc["value"] = new_value
-                mc["corrected"] = True
-                break
+        same_code = [mc for mc in fv if mc["code"] == code]
+        # A PDF can print one code twice; "occurrence" says which one was edited.
+        occurrence = body.get("occurrence", 0)
+        if same_code:
+            if not isinstance(occurrence, int) or not 0 <= occurrence < len(same_code):
+                return jsonify({"error": "unknown occurrence of this code"}), 404
+            same_code[occurrence]["value"] = new_value
+            same_code[occurrence]["corrected"] = True
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
     else:
         fv["value"] = new_value
         fv["corrected"] = True
+        # Names and ID numbers are also kept on the result itself (headings, Excel).
+        if field_key in _IDENTITY_KEYS:
+            result[field_key] = new_value
 
     # A value corrected by hand has been checked by a person, so its own
     # warnings (Item G unreadable, low confidence, more than one amount, ...)
@@ -265,26 +278,47 @@ def edit():
                 or w == f"low_confidence: {field_key}"
                 or w.startswith(f"not_found: {field_key} "))
     ]
+    if field_key.startswith("capital_"):
+        _recheck_capital_total(result)
 
     return jsonify({"ok": True})
 
 
+def _export_request() -> tuple:
+    """(results, layout, choice, names) for an export URL. ValueError if it makes no sense."""
+    data = _get_session()
+    layout = request.args.get("layout", "sheet")
+    show = request.args.get("show", "filled")
+    picked = frozenset(filter(None, request.args.get("fields", "").split(",")))
+    if layout not in LAYOUTS or show not in ("filled", "all", "choose") or not picked <= set(ALL_FIELDS):
+        raise ValueError("unknown export choice")
+    names = {u["path"]: u.get("label", u["name"]) for u in data["uploads"].values()}
+    return [_dict_to_result(d) for d in data["results"].values()], layout, Choice(show, picked), names
+
+
+@app.route("/export/counts")
+def export_counts():
+    """What the export would show and hide, for the Export screen."""
+    try:
+        results, layout, choice, _ = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(field_counts(results, layout, choice))
+
+
 @app.route("/export")
 def export():
-    data = _get_session()
-    results = [_dict_to_result(d) for d in data["results"].values()]
-    wb = build_workbook(results)
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-
-    return send_file(
-        buf,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        as_attachment=True,
-        download_name="k1_export.xlsx",
-    )
+    try:
+        results, layout, choice, names = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if layout == "files":
+        content, name, mimetype = build_zip(results, choice, names), "k1_export.zip", "application/zip"
+    else:
+        content = workbook_bytes(build_workbook(results, layout, choice, names))
+        name = "k1_export.xlsx"
+        mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return send_file(io.BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=name, max_age=0)
 
 
 def _find_free_port(preferred: int = 5000) -> int:

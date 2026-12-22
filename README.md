@@ -1,11 +1,11 @@
 # K-1 Extractor
 
-K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and turns them into one Excel workbook: one row per partner, a sheet per partner, a summary and a warnings log. It runs entirely on your own computer as a small local web app. It works **offline** and no data ever leaves the machine.
+K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and turns them into Excel: all K-1s side by side on one sheet, a tab for each K-1, or a separate file for each PDF. It runs entirely on your own computer as a small local web app. It works **offline** and no data ever leaves the machine.
 
 - Batch upload of PDFs, including PDFs that hold several partners' K-1s
-- Preview and correct values in the browser before exporting
-- Amber cells and a "Check these by hand" list flag anything uncertain, such as unreadable 2025 Item G checkboxes
-- Values are labelled "Not calibrated" until you run `calibrate.py` for that tax year
+- Review and correct one K-1 at a time in the browser, with each warning beside its field
+- Anything uncertain, such as unreadable 2025 Item G checkboxes, is flagged and never guessed
+- Choose which fields show in Excel, and leave SSNs and EINs out of the file completely if you want
 
 ## Quick start (Windows): K1Extractor.exe
 

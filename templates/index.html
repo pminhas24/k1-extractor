@@ -8,68 +8,177 @@
 </head>
 <body>
 
-<!-- Screen 1: Upload -->
-<div id="screen-upload" class="screen active">
-  <h1>K-1 Extractor</h1>
-  <p class="subtitle">Drop your Schedule K-1 PDFs below, then click Process.</p>
-  <div id="drop-zone">
-    <p>Drag &amp; drop PDFs here</p>
-    <p>or</p>
-    <label class="btn-secondary">
-      Browse Files
-      <input type="file" id="file-input" multiple accept=".pdf" style="display:none" />
+<header class="topbar">
+  <span class="brand">K-1 Extractor</span>
+  <nav aria-label="Progress">
+    <ol class="steps">
+      <li><button type="button" id="step-upload" aria-current="step" disabled><span class="step-number">1</span>Upload</button></li>
+      <li><button type="button" id="step-review" disabled><span class="step-number">2</span>Review</button></li>
+      <li><button type="button" id="step-export" disabled><span class="step-number">3</span>Export</button></li>
+    </ol>
+  </nav>
+</header>
+
+<!-- Step 1: Upload -->
+<main id="screen-upload" class="screen narrow">
+  <h1 tabindex="-1">Turn K-1 PDFs into Excel</h1>
+  <p class="lead">Your files never leave this computer.</p>
+
+  <div id="upload-error" class="message message-error" role="alert" hidden></div>
+
+  <div id="upload-picker">
+    <button type="button" id="drop-zone">
+      <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor"
+           stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 5H11a2 2 0 0 0-2 2v26a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V13z" />
+        <path d="M23 5v8h8M20 29V19M16 23l4-4 4 4" />
+      </svg>
+      <span class="drop-title">Drop K-1 PDFs here, or click to choose</span>
+      <span class="drop-hint">One PDF can hold several K-1s</span>
+    </button>
+    <input type="file" id="file-input" multiple accept=".pdf" hidden />
+    <input type="file" id="folder-input" accept=".pdf" webkitdirectory multiple hidden />
+    <button type="button" id="btn-folder" class="btn-link">Choose a whole folder instead</button>
+
+    <p id="upload-note" class="message" role="status" hidden></p>
+    <ul id="file-list" class="file-list" aria-label="Chosen files"></ul>
+    <button type="button" id="btn-process" class="btn btn-primary" hidden>Read PDFs</button>
+  </div>
+
+  <dialog id="confirm-clear" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Clear your corrections?</h2>
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button type="button" id="btn-keep" class="btn">Keep corrections</button>
+      <button type="button" id="btn-clear" class="btn btn-primary">Clear and read again</button>
+    </div>
+  </dialog>
+
+  <div id="upload-progress" hidden>
+    <p id="progress-text" role="status"></p>
+    <progress id="progress-bar" aria-labelledby="progress-text" value="0" max="1"></progress>
+    <ul id="progress-list" class="file-list" aria-label="Progress by file"></ul>
+  </div>
+</main>
+
+<!-- Step 2: Review -->
+<main id="screen-review" class="screen" hidden>
+  <div class="review-head">
+    <button type="button" id="btn-review-back" class="btn">Back</button>
+    <h1 tabindex="-1">Review</h1>
+    <label class="switch">
+      <input type="checkbox" id="show-empty" role="switch" />
+      <span class="switch-track" aria-hidden="true"></span>
+      Show empty boxes
     </label>
-    <label class="btn-secondary" style="margin-top:8px">
-      Browse Folder
-      <input type="file" id="folder-input" accept=".pdf"
-             webkitdirectory multiple style="display:none" />
-    </label>
-    <p class="note">Use Chrome or Edge for folder upload support.</p>
+    <button type="button" id="btn-to-export" class="btn btn-primary">Continue to export</button>
   </div>
-  <ul id="file-list"></ul>
-  <button id="btn-process" class="btn-primary" disabled>Process</button>
-</div>
+  <p id="check-banner" class="message">Please check these values against the PDF before using them.</p>
+  <p id="review-alert" class="message message-error" role="alert" hidden></p>
+  <p id="save-status" class="visually-hidden" role="status"></p>
 
-<!-- Screen 2: Processing -->
-<div id="screen-processing" class="screen">
-  <h1>Processing</h1>
-  <ul id="progress-list"></ul>
-  <button id="btn-to-preview" class="btn-primary" disabled>View Results</button>
-</div>
-
-<!-- Screen 3: Preview & Filter -->
-<div id="screen-preview" class="screen">
-  <h1>Preview &amp; Filter</h1>
-  <p id="calibration-banner" hidden>
-    <strong>Not calibrated:</strong> there is no calibration file for this tax year,
-    so values have not been position-checked. Review them against the PDF, or run
-    calibrate.py to turn on confidence checks.
-  </p>
-  <div id="field-filter">
-    <strong>Show fields:</strong>
-    {% for f in field_options %}
-    <label><input type="checkbox" class="col-toggle" data-col="{{ f.key }}" {% if f.default %}checked{% endif %}> {{ f.label }}</label>
-    {% endfor %}
+  <div class="review-panes">
+    <section class="k1-pane" aria-label="K-1s">
+      <div class="filter" role="group" aria-label="Which K-1s to list">
+        <button type="button" id="filter-all" aria-pressed="true">All</button>
+        <button type="button" id="filter-review" aria-pressed="false">Needs review</button>
+      </div>
+      <ul id="k1-list"></ul>
+    </section>
+    <section id="k1-detail" aria-label="Selected K-1"></section>
   </div>
-  <div id="table-container"></div>
-  <div id="warnings-panel" hidden>
-    <strong>Check these by hand:</strong>
-    <ul id="warnings-list"></ul>
-  </div>
-  <button id="btn-to-export" class="btn-primary">Export to Excel</button>
-</div>
+</main>
 
-<!-- Screen 4: Export -->
-<div id="screen-export" class="screen">
-  <h1>Export</h1>
-  <p>Your workbook is ready.</p>
-  <a id="download-link" href="/export" class="btn-primary">Download Excel</a>
-  <br/>
-  <button id="btn-start-over" class="btn-secondary" style="margin-top:16px">Start Over</button>
-</div>
+<!-- Step 3: Export -->
+<main id="screen-export" class="screen narrow export" hidden>
+  <h1 tabindex="-1">Export to Excel</h1>
+  <p id="export-summary" class="lead"></p>
+  <p id="export-warning" class="message" hidden></p>
+
+  <form id="export-form">
+    <fieldset>
+      <legend>Layout</legend>
+      <div class="cards">
+        <label class="card">
+          <input type="radio" name="layout" id="layout-sheet" value="sheet" checked />
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <rect class="paper" x="8" y="6" width="104" height="60" rx="3" />
+            <path class="head" d="M8 9a3 3 0 0 1 3-3h98a3 3 0 0 1 3 3v8H8z" />
+            <path class="rule" d="M40 6v60M58 6v60M76 6v60M94 6v60M8 27h104M8 37h104M8 47h104M8 57h104" />
+          </svg>
+          <span class="card-title">One sheet</span>
+          <span class="card-text">K-1s side by side, four across. More continue below.</span>
+        </label>
+        <label class="card">
+          <input type="radio" name="layout" id="layout-tabs" value="tabs" />
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <rect class="paper" x="8" y="6" width="104" height="48" rx="3" />
+            <path class="rule" d="M18 18h84M18 28h84M18 38h60" />
+            <path class="head" d="M12 54h28v9a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3z" />
+            <path class="paper" d="M42 54h22v9a3 3 0 0 1-3 3H45a3 3 0 0 1-3-3zM66 54h22v9a3 3 0 0 1-3 3H69a3 3 0 0 1-3-3z" />
+          </svg>
+          <span class="card-title">A tab for each K-1</span>
+          <span class="card-text">One workbook, with an overview tab first.</span>
+        </label>
+        <label class="card">
+          <input type="radio" name="layout" id="layout-files" value="files" />
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <rect class="paper" x="50" y="6" width="42" height="52" rx="3" />
+            <rect class="paper" x="39" y="10" width="42" height="52" rx="3" />
+            <rect class="paper" x="28" y="14" width="42" height="52" rx="3" />
+            <path class="head" d="M28 17a3 3 0 0 1 3-3h36a3 3 0 0 1 3 3v7H28z" />
+            <path class="rule" d="M34 34h30M34 43h30M34 52h20" />
+          </svg>
+          <span class="card-title">A file for each PDF</span>
+          <span class="card-text">Separate Excel files, downloaded as one zip.</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Which fields should show?</legend>
+      <label class="choice"><input type="radio" name="show" id="show-filled" value="filled" checked /> Only fields with values</label>
+      <label class="choice"><input type="radio" name="show" id="show-all" value="all" /> All fields</label>
+      <label class="choice"><input type="radio" name="show" id="show-choose" value="choose" /> Let me choose</label>
+      <div id="field-picker" hidden>
+        <p>Fields you don't tick stay in the file as hidden rows. A field with a warning always shows.</p>
+        <p class="picker-actions">
+          <button type="button" id="btn-select-all" class="btn btn-small">Select all</button>
+          <button type="button" id="btn-clear-fields" class="btn btn-small">Clear</button>
+        </p>
+        <div class="picker-groups">
+          {% for g in groups %}
+          <fieldset>
+            <legend>{{ g.title }}</legend>
+            {% for f in field_options if f.group == g.id %}
+            <label class="choice"><input type="checkbox" id="pick-{{ f.key }}" data-pick="{{ f.key }}" checked />
+              <span>{{ f.item }} {{ f.name }}{% if f.is_id %}
+              <span class="id-note">If unticked, this number is left out of the file completely, not just hidden.</span>{% endif %}</span></label>
+            {% endfor %}
+          </fieldset>
+          {% endfor %}
+        </div>
+      </div>
+    </fieldset>
+  </form>
+
+  <div class="export-bar">
+    <div role="status">
+      <p id="export-counts"></p>
+      <p id="export-notes"></p>
+    </div>
+    <a id="download-link" href="/export" class="btn btn-primary">Download Excel</a>
+  </div>
+  <div class="export-actions">
+    <button type="button" id="btn-back" class="btn">Back to review</button>
+    <button type="button" id="btn-start-over" class="btn">Start over with new files</button>
+  </div>
+  <p class="drop-hint">Starting over clears these K-1s and any corrections you made.</p>
+</main>
 
 <script>
   window.FIELD_OPTIONS = {{ field_options | tojson }};
+  window.FIELD_GROUPS = {{ groups | tojson }};
 </script>
 <script src="/static/js/app.js"></script>
 </body>

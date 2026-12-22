@@ -1,6 +1,6 @@
 """Without a calibration file (config/bounds_YYYY.json), no value has been
-position-checked, so it must be labelled "not calibrated" -- in the extraction
-result, in the app, and in the Excel export -- instead of "high" confidence.
+position-checked, so the extraction result labels it "not calibrated" instead of
+"high" confidence. People are asked to check the values for every tax year.
 """
 import io
 import os
@@ -9,12 +9,12 @@ import pytest
 from openpyxl import load_workbook
 
 from calibrate import calibrate
-from excel.workbook_builder import build_workbook
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.orchestrator import extract_all_k1s, extract_k1
+from tests.js_app import k1, needs_node, run_app, value
+from tests.xl import find, reopen
 
 PDF_DIR = os.path.join(os.path.dirname(__file__), "pdfs")
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _uncalibrated(path, tmp_path):
@@ -71,32 +71,18 @@ def _result(calibrated, confidence):
     )
 
 
-def _partner_rows(wb):
+def _statuses(wb):
     ws = wb["Test Partner Alpha"]
-    return [[c.value for c in row] for row in ws.iter_rows()]
+    return [find(ws, label, column=4).value for label in ("Box 1", "Box 20 Z")]
 
 
-def test_excel_partner_sheet_labels_values_not_calibrated():
-    wb = build_workbook([_result(False, "not_calibrated")])
-    rows = _partner_rows(wb)
-    assert rows[0] == ["Field", "Value", "Confidence"]
-    box1 = next(r for r in rows if r[1] == 45230)
-    assert box1[2] == "Not calibrated"
-    z = next(r for r in rows if r[1] == 12000)
-    assert z[2] == "Not calibrated"
-
-
-def test_excel_partner_sheet_labels_calibrated_values_high():
-    wb = build_workbook([_result(True, "high")])
-    box1 = next(r for r in _partner_rows(wb) if r[1] == 45230)
-    assert box1[2] == "High"
-
-
-def test_excel_summary_note_says_not_calibrated_not_high():
-    wb = build_workbook([_result(False, "not_calibrated")])
-    note = wb["Summary"]["A1"].value
-    assert note.startswith("Not calibrated")
-    assert "high confidence" not in note.lower()
+@pytest.mark.parametrize("calibrated, confidence", [(False, "not_calibrated"), (True, "high")])
+def test_excel_status_says_read_from_pdf_with_or_without_calibration(calibrated, confidence):
+    wb = reopen([_result(calibrated, confidence)])
+    assert _statuses(wb) == ["Read from PDF"] * 2
+    text = " ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row).lower()
+    assert "calibrat" not in text and "verified" not in text and "confidence" not in text
+    assert "please check these values against the pdf before using them." in text
 
 
 # ---------------------------------------------------------------- app
@@ -112,8 +98,7 @@ def client():
         yield c
 
 
-def test_preview_and_export_carry_not_calibrated(client):
-    """calibrated must survive the /preview round trip so /export can label it."""
+def test_preview_carries_not_calibrated_and_export_stays_plain(client):
     from app import _sessions, _result_to_dict
     _sessions["test-session"] = {
         "uploads": {}, "status": {}, "corrections": {},
@@ -123,26 +108,23 @@ def test_preview_and_export_carry_not_calibrated(client):
     assert rows[0]["calibrated"] is False
     assert rows[0]["fields"]["box_1"]["confidence"] == "not_calibrated"
 
-    wb = load_workbook(io.BytesIO(client.get("/export").data))
-    assert wb["Summary"]["A1"].value.startswith("Not calibrated")
-    box1 = next(r for r in wb["Test Partner Alpha"].iter_rows(values_only=True)
-                if r[1] == 45230)
-    assert box1[2] == "Not calibrated"
+    wb = load_workbook(io.BytesIO(client.get("/export?layout=tabs").data))
+    assert _statuses(wb) == ["Read from PDF"] * 2
 
 
-def test_ui_shows_not_calibrated_label():
-    from app import app as flask_app
-    html = flask_app.test_client().get("/").get_data(as_text=True)
-    assert 'id="calibration-banner"' in html
-    with open(os.path.join(REPO_DIR, "static", "js", "app.js"), encoding="utf-8") as f:
-        js = f.read()
-    assert "not_calibrated" in js
-    assert "Not calibrated" in js
+@needs_node
+@pytest.mark.parametrize("calibrated", [False, True])
+@pytest.mark.parametrize("tax_year", ["2024", "2025", "unknown"])
+def test_review_screen_always_asks_to_check_the_values(calibrated, tax_year):
+    out = run_app(preview=[k1(calibrated=calibrated, tax_year=tax_year,
+                              fields={"box_1": value("45,230", "not_calibrated")})])
+    assert out["messages"]["check-banner"] == (
+        "Please check these values against the PDF before using them.")
+    assert "calibrat" not in (out["detailHtml"] + out["listHtml"]).lower()
 
 
 def test_excel_labels_a_hand_corrected_value_as_corrected():
     result = _result(False, "not_calibrated")
     result.fields["box_1"] = FieldValue(value="46,000", confidence="not_calibrated",
                                         corrected=True)
-    box1 = next(r for r in _partner_rows(build_workbook([result])) if r[1] == 46000)
-    assert box1[2] == "Corrected by hand"
+    assert _statuses(reopen([result])) == ["Corrected by hand", "Read from PDF"]

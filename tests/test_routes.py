@@ -1,6 +1,8 @@
 import io
 import json
 import pytest
+
+from tests.xl import find
 from app import app as flask_app
 
 
@@ -154,11 +156,8 @@ def test_edit_box20_code_updates_only_that_code(client):
 
     resp = client.get("/export")
     wb = load_workbook(io.BytesIO(resp.data))
-    ws = wb["Analysis"]
-    headers = [c.value for c in ws[1]]
-    box20_col = headers.index("Box 20: Other Information")
-    row = next(ws.iter_rows(min_row=2, values_only=True))
-    assert row[box20_col] == "Z=15,000; AH=3,500"
+    assert find(wb["K-1s"], "Box 20 Z").value == 15000
+    assert find(wb["K-1s"], "Box 20 AH").value == 3500
 
 
 def test_edit_box20_unknown_code_is_added_not_silently_dropped(client):
@@ -250,11 +249,8 @@ def test_edit_targets_correct_file_when_order_scrambled(client):
 
     resp = client.get("/export")
     wb = load_workbook(io.BytesIO(resp.data))
-    ws = wb["Analysis"]
-    headers = [c.value for c in ws[1]]
-    name_col = headers.index("Partner Name")
-    box1_col = headers.index("Box 1: Ordinary Business Income (Loss)")
-    rows = {row[name_col]: row[box1_col] for row in ws.iter_rows(min_row=2, values_only=True)}
+    ws = wb["K-1s"]
+    rows = {find(ws, "Item F", column=c).value: find(ws, "Box 1", column=c).value for c in (3, 4, 5)}
     assert rows["Bravo Partner"] == 99999
     assert rows["Alpha Partner"] == 11111
     assert rows["Charlie Partner"] == 33333

@@ -229,156 +229,98 @@ Go back to the PowerShell or Terminal window and press **Ctrl + C**. This stops 
 
 ## Section 6: Using the Tool — Step by Step
 
-The tool has four screens. You move through them in order: Upload → Processing → Preview → Export.
+The tool has three steps, shown at the top of the page: **Upload → Review → Export**. You can click a finished step to go back to it.
 
 ---
 
-### Screen 1: Upload
+### Step 1: Upload
 
-This is the screen you see when you first open the tool.
+**To add your K-1 PDFs,** drag them onto the large box, or click the box to choose them. To add every PDF in a folder, click **"Choose a whole folder instead"** (this works best in Google Chrome or Microsoft Edge).
 
-**To add your K-1 PDFs:**
+Your files never leave this computer.
 
-You can add files in any of three ways:
+The files appear in a list with their size. Click **Remove** to take one out. Choosing the same file twice lists it once. Two different files that happen to share a name are both kept.
 
-**Option A — Drag and drop:**
-Open File Explorer (Windows) or Finder (Mac), find your K-1 PDF files, select them, and drag them into the dashed box in the browser window.
+Click **"Read PDFs"** when the list is complete. A progress bar shows how far along it is, usually 1–3 seconds per PDF, and Review opens by itself at the end.
 
-**Option B — Browse Files:**
-Click **"Browse Files"** and select one or more PDF files using the normal file picker.
-
-**Option C — Browse Folder:**
-Click **"Browse Folder"** and select a folder. The tool will find all PDFs inside that folder automatically.
-
-💡 **Tip:** Folder upload works best in **Google Chrome** or **Microsoft Edge**. It may not work in Firefox or Safari.
-
-Once you add files, they appear in a list below the upload box. You can add more files by repeating any of the above steps — they accumulate in the list.
-
-When you're ready, click the blue **"Process"** button.
-
----
-
-### Screen 2: Processing
-
-This screen shows the status of each file as it is being processed.
-
-Each K-1 file will show one of these status badges:
-
-| Badge | Meaning |
-|---|---|
-| **Pending** (gray) | Waiting to start |
-| **Extracting** (blue) | Being processed right now |
-| **Done** (green) | Processed cleanly — no issues |
-| **Warning** (amber) | Processed, but one or more fields need a check by hand (see "Check these by hand" on the Preview screen) |
-| **Error** (red) | Could not be processed |
-
-Processing typically takes 1–3 seconds per PDF. When all files show Done, Warning, or Error, the **"View Results"** button becomes clickable.
-
-**If a file shows Error:**
-The most common causes are:
-- The PDF is **password-protected** — open it in Acrobat, remove the password, and re-run.
+**If a PDF can't be read,** a message says so. The most common causes are:
+- The PDF is **password-protected** — open it in Acrobat, remove the password, and add it again.
 - The PDF is a **scanned image** — this tool cannot read scanned K-1s.
-- The file is **corrupted** — try re-exporting it from your tax software.
-
-Files with errors will not appear in the final Excel output (only their error is logged).
-
-Click **"View Results"** to continue.
+- The file is **damaged** — export it again from your tax software.
 
 ---
 
-### Screen 3: Preview & Filter
+### Step 2: Review
 
-This screen shows a table with one row per partner. Each column is a field from the K-1.
+Please check the values against the PDF before using them. The note at the top of the screen says this for every tax year.
 
-**Column filter checkboxes:**
-At the top of the screen, checkboxes let you show or hide specific fields. By default, you see: Partner Name, Partnership, Year, Box 1, Box 5, Box 9a, Box 12, Box 20, and Capital (Ending). Uncheck any box to hide that column from the preview table.
+**On the left** is the list of K-1s, with the partner, the partnership and a status: **Needs review**, **No warnings** or **Could not be read**. Click one to open it. **"Needs review"** above the list shows only the K-1s with something to check.
 
-💡 **Tip:** The checkboxes only affect what you see in the preview. The exported Excel always includes all fields regardless of what's checked here.
+**On the right** is the K-1 you opened, in sections: Partnership, Partner, Income, Deductions and other, Capital account, and Liabilities. A wide window shows them in two columns. You see the boxes that are filled in or flagged. Turn on **"Show empty boxes"** to see all of them.
 
-**Reading the table:**
+**Warnings** are shown in amber beside the field they are about. Click the number of warnings (for example **"2 warnings"**) to jump to the first one, then use **Next** and **Previous**. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or they can't be read, the field is left empty with a warning. The tool never guesses.
 
-- **White cells** — a value was extracted. Hover over a cell to see its confidence label.
-- **Amber (yellow-orange) cells** — the tool is less certain, or could not read the value. Review these before exporting.
-- **Grayed-out dashed cells showing "—"** — the field was blank on the K-1 form (not filled in by the partnership). This is normal and expected.
+**Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
-**"Not calibrated" banner:** If you see a blue **Not calibrated** note above the table, there is no calibration file for this tax year, so the tool has not checked that each value came from the expected spot on the form. The values are still extracted the same way; they are just labelled "Not calibrated" instead of "high" confidence. Compare a few against the PDF. To turn the checks on, see "How `calibrate.py` Generates `bounds_YYYY.json`" in TECHNICAL.md.
+**Letter codes:** boxes such as Box 14 and Box 20 have one line for each code. If the PDF prints an amount without its letter, click **"Add a code"** and enter both.
 
-**"Check these by hand" list:** Below the table, an amber box lists anything the tool wants you to look at, with the partner's name. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or the boxes can't be read, the Partner Type cell is left empty and amber and the list tells you to check Item G on the PDF. The tool never guesses this value. Type the correct value into the cell. A missing name or SSN/TIN is also listed here; the tool leaves it blank and doesn't guess from nearby text.
+**Capital account:** when you change one of its amounts, the total is checked again. The warning goes away when the numbers add up, shows the new totals when they still don't, and appears if your change makes a correct total wrong.
 
-**Correcting a value:**
-Click directly on any cell to edit it. Type the correct value and click somewhere else (or press Tab). The cell turns green to confirm your edit was saved. Clicking into a cell and away again without changing it saves nothing, and a blank cell's "—" is never saved as a value, so the warning stays until you enter something. Correcting a flagged value (for example Partner Type after an Item G warning) also clears its amber color and removes its line from the "Check these by hand" list and the Excel Warnings sheet.
+**Going back:** **Back** returns to Upload and keeps your files and corrections. If you don't change the files, going forward again brings you straight back. If you do change them, they have to be read again, and the tool asks before clearing any corrections.
 
-⚠️ **Important:** Edits made here are saved for the current session only. If you start over or close the browser, they are lost. Make your corrections before clicking Export.
-
-Click **"Export to Excel"** when you're ready.
+⚠️ **Important:** Corrections are kept only while the tool is open in this browser page. Download your Excel file before you close it.
 
 ---
 
-### Screen 4: Export
+### Step 3: Export
 
-This screen confirms your workbook is ready.
+**Choose a layout:**
 
-Click **"Download Excel"**. Your browser will download a file called `k1_export.xlsx`.
+| Layout | What you get |
+|---|---|
+| **One sheet** | Fields go down the side and each K-1 is a column, four across. More K-1s continue below. |
+| **A tab for each K-1** | One workbook with an overview first. Click a partner's name there to open their tab. |
+| **A file for each PDF** | A separate Excel file for each PDF, downloaded as one zip. |
 
-The file saves to your browser's default download location — usually your **Downloads** folder.
+**Choose which fields show:**
 
-To open it, double-click `k1_export.xlsx` in File Explorer (Windows) or Finder (Mac). It opens in Microsoft Excel.
+- **Only fields with values** hides the fields that are empty.
+- **All fields** hides nothing.
+- **Let me choose** lets you tick the fields you want. **Select all** and **Clear** change them all at once.
 
-**To start a new batch:**
-Click **"Start Over"** to go back to the Upload screen and process a new set of K-1s.
+Hidden fields are still in the file; see "Hidden rows" below. A field with a warning is never hidden.
+
+**SSN/TIN and EIN are different.** If you untick one of these, the number is left out of the file completely: every sheet, the warnings, names, and the file's properties. If it also appears somewhere else, such as in the PDF's file name, it is replaced with "[left out]".
+
+The number of visible and hidden fields is shown beside the download button. Your choices are remembered until you start over.
+
+The file goes to your browser's download location, usually your **Downloads** folder.
+
+**"Start over with new files"** clears the K-1s, your corrections and your export choices.
 
 ---
 
 ## Section 7: Understanding the Excel Output
 
-The Excel file has multiple sheets (tabs at the bottom). Here is what each one contains.
+**Hidden rows:** a note at the top says how many rows are hidden, for example "12 rows are hidden. Click the 2 at the top left to show them." The small **1** and **2** are to the left of column A. Click **2** to show every row and **1** to hide them again. In the one-sheet layout, a row that is empty is hidden only if it is empty for all the K-1s beside each other.
 
-### The "Analysis" Sheet
+**Amounts** are real numbers, so you can add them up. Negative amounts are in parentheses. Withdrawals are always negative, such as (7,500), whether the PDF prints 7,500 or (7,500). Each letter code, such as Box 20 Z, has its own row. A dash (—) means the box is empty on the K-1.
 
-This is the main sheet. One row per partner, one column per K-1 field. Use this sheet for:
-- Sorting partners by any field (click a column header and use Excel's sort button)
-- Filtering to show only partners with a specific value
-- Cross-partner comparisons
+**Status** tells you where a value came from:
 
-Amounts are real numbers, so you can sum and sort them; negatives show in parentheses. EINs, SSNs and the tax year are text. Boxes with letter codes (such as Box 20) show all codes in one text cell here; each partner's own sheet lists every code as a separate number.
+| Status | Meaning |
+|---|---|
+| **Read from PDF** | The tool read it from the PDF. Please still check it. |
+| **Check** (amber) | There is a warning about it. Look at the PDF. |
+| **Corrected by hand** | You typed it on the Review screen. |
 
-Row colors:
-- **Green** — all fields extracted cleanly
-- **Amber** — one or more fields were low confidence (check those values)
-- **Red** — an error occurred (this partner's data may be incomplete)
+In the one-sheet layout, the status is for the whole K-1. A single value to check is amber, and a corrected one is bold green.
 
-### The "Summary" Sheet
+**The Warnings sheet** is your checklist. Each row has the file, the partner, the field and what to check. It always lists every warning. A PDF that could not be read is listed here too.
 
-A quick overview. One row per partner showing: Partner Name, Partner EIN, Partnership Name, Tax Year, number of Warnings, number of Errors.
+A warning doesn't mean the value is wrong. It means the tool wasn't sure, so compare it with the PDF. If it is wrong, go back to Review, correct it, and download again.
 
-If there was no calibration file, the first row is a note that starts with **"Not calibrated"**.
-
-Use this sheet for a quick triage — sort by Warnings descending to see which partners need review first.
-
-### The Partner Sheets (one per partner)
-
-Each partner has their own sheet named after them (e.g., "John Smith", "ABC Trust"). This sheet shows every K-1 field for that partner in a vertical layout that mirrors the IRS form's section order.
-
-Use these sheets when you need to look up a specific partner's full detail, rather than doing cross-partner analysis.
-
-The **Confidence** column labels every value: **High**, **Low (check)**, **Not found**, **Not calibrated** (no calibration file, so the position wasn't checked), or **Corrected by hand** (you typed it in on the Preview screen).
-
-Amber cells on this sheet mean the same thing as in the Analysis sheet — the value was extracted but confidence was low, or it could not be read. Verify against the original PDF. A value you corrected on the Preview screen is no longer amber.
-
-### The "Warnings" Sheet
-
-A log of every warning (low-confidence fields, fields that couldn't be read such as Item G, missing identity fields) and every error across all partners. Columns: Source File, Field, Issue.
-
-Use this sheet as your review checklist. Work down the list, open the original PDF for each flagged field, and confirm or correct the value.
-
-**What "Warnings" means:**
-A warning does not mean the value is wrong. It means the tool extracted a value but could not verify that it came from exactly the right location on the form. In most cases the value will be correct. The warning is a prompt to double-check.
-
-**What to do if a value looks wrong:**
-1. Open the original PDF.
-2. Find the field manually.
-3. Go back to the Preview screen (click "Start Over" to re-upload if needed) and correct the value.
-4. Re-export.
+**Printing:** every sheet fits one page wide.
 
 ---
 
@@ -405,7 +347,7 @@ Fix on Windows:
 
 ---
 
-**"A PDF shows as Error"**
+**"A PDF could not be read"**
 The most common causes:
 - **Password-protected PDF:** Open the PDF in Adobe Acrobat or your PDF viewer, go to File → Properties → Security, and remove the password protection. Then re-upload.
 - **Scanned PDF:** If the K-1 was scanned on a physical scanner, the PDF is an image, not text. This tool cannot read image PDFs. Request a digital copy from the partnership or your tax software.
@@ -413,7 +355,7 @@ The most common causes:
 
 ---
 
-**"All my values show as '—' (blank)"**
+**"Nothing could be read from this PDF"**
 Your PDF is likely a scanned image. Open the PDF and try to select text by clicking and dragging. If you can't select any text, it's a scan. See the "Scanned PDF" note above.
 
 ---
@@ -433,5 +375,5 @@ The dependencies weren't installed, or they were installed in a different Python
 
 ---
 
-**"The tool ran fine but the Excel file is empty"**
-This can happen if you clicked Export before the processing finished. Start over (click "Start Over"), re-upload your files, wait until all status badges show Done/Warning/Error, then export.
+**"My Excel file is missing rows"**
+They are probably hidden. Click the small **2** at the top left of the sheet to show them, or choose **All fields** on the Export screen.

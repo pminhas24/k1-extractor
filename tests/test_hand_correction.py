@@ -4,6 +4,9 @@ import io
 import pytest
 from openpyxl import load_workbook
 
+from tests.js_app import k1, needs_node, run_app, value
+from tests.xl import find, is_amber, table
+
 
 @pytest.fixture
 def client():
@@ -51,47 +54,42 @@ def test_correcting_item_g_clears_its_warning(client):
     assert any(w.startswith("box_14:") for w in row["warnings"])
 
     wb = load_workbook(io.BytesIO(client.get("/export").data))
-    issues = [r[1] for r in wb["Warnings"].iter_rows(min_row=2, values_only=True)]
-    assert not any(str(i).startswith("partner_type:") for i in issues)
+    assert [r[2] for r in table(wb["Warnings"])] == ["Box 14: Self-employment earnings (loss)"]
 
 
-def test_last_warning_cleared_makes_the_row_clean_in_excel(client):
+def test_last_warning_cleared_makes_the_k1_clean_in_excel(client):
     _seed([ITEM_G_WARNING])
     client.post("/edit", json={"file_id": "f1", "field_key": "partner_type",
                                "value": "Limited partner or other LLC member"})
     wb = load_workbook(io.BytesIO(client.get("/export").data))
-    assert [r for r in wb["Warnings"].iter_rows(min_row=2, values_only=True)] == []
-    # Analysis row fill: green (clean), not amber.
-    assert wb["Analysis"]["A2"].fill.fgColor.rgb.endswith("C6EFCE")
+    assert table(wb["Warnings"]) == []
+    status = find(wb["K-1s"], "Status")
+    assert status.value == "Corrected by hand" and not is_amber(status)
 
 
-def test_preview_cell_for_a_corrected_value_is_not_amber():
-    import os
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, "static", "js", "app.js"), encoding="utf-8") as f:
-        js = f.read()
-    assert "fv.corrected" in js
-    assert "corrected: 'Corrected by hand'" in js
+@needs_node
+def test_a_corrected_value_is_not_flagged_on_the_review_screen():
+    out = run_app(preview=[k1(fields={"partner_type": value("Limited partner", "low", corrected=True)})])
+    field = out["fields"]["partner_type"]
+    assert not field["flagged"]
+    assert field["values"][0]["state"] == ["corrected"]
+    assert field["valueNotes"] == ["Corrected by hand"]
 
 
 def _partner_row(client, label):
-    wb = load_workbook(io.BytesIO(client.get("/export").data))
-    return next(row for row in wb["Test Partner Alpha"].iter_rows(min_row=2)
-                if str(row[0].value).strip() == label)
-
-
-def _is_amber(cell):
-    return cell.fill.fgColor.rgb.endswith("FFD966")
+    """(value cell, status cell) on the K-1's own tab."""
+    ws = load_workbook(io.BytesIO(client.get("/export?layout=tabs").data))["Test Partner Alpha"]
+    return find(ws, label), find(ws, label, column=4)
 
 
 def test_corrected_cell_is_not_amber_on_the_partner_sheet(client):
     _seed([ITEM_G_WARNING])
-    assert _is_amber(_partner_row(client, "Partner Type")[1])
+    assert is_amber(_partner_row(client, "Item G")[0])
     client.post("/edit", json={"file_id": "f1", "field_key": "partner_type",
                                "value": "Limited partner or other LLC member"})
-    row = _partner_row(client, "Partner Type")
-    assert row[2].value == "Corrected by hand"
-    assert not _is_amber(row[1])
+    cell, status = _partner_row(client, "Item G")
+    assert status.value == "Corrected by hand"
+    assert not is_amber(cell) and not is_amber(status)
 
 
 def test_only_the_corrected_code_loses_its_amber_on_the_partner_sheet(client):
@@ -103,7 +101,7 @@ def test_only_the_corrected_code_loses_its_amber_on_the_partner_sheet(client):
     ]
     client.post("/edit", json={"file_id": "f1", "field_key": "box_20", "code": "Z",
                                "value": "13,000"})
-    z = _partner_row(client, "Box 20: Other Information Code Z")
-    ah = _partner_row(client, "Box 20: Other Information Code AH")
-    assert (z[1].value, z[2].value, _is_amber(z[1])) == (13000, "Corrected by hand", False)
-    assert (ah[1].value, ah[2].value, _is_amber(ah[1])) == (3500, "Low (check)", True)
+    z, z_status = _partner_row(client, "Box 20 Z")
+    ah, ah_status = _partner_row(client, "Box 20 AH")
+    assert (z.value, z_status.value, is_amber(z)) == (13000, "Corrected by hand", False)
+    assert (ah.value, ah_status.value, is_amber(ah)) == (3500, "Check", True)

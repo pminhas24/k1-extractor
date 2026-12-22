@@ -22,6 +22,7 @@ from extractor.field_extractor import read_item_g, ITEM_G_GENERAL, ITEM_G_LIMITE
 from extractor.field_map import FIELD_MAP
 from extractor.orchestrator import extract_k1
 from tests.conftest import make_word
+from tests.js_app import needs_node, run_app
 
 PDF_DIR = os.path.join(os.path.dirname(__file__), "pdfs")
 
@@ -183,18 +184,15 @@ def test_generated_2025_layout_reads_checked_box(filename, expected):
 
 # ---------------------------------------------------------------- UI
 
-def test_preview_page_has_a_warnings_panel_for_review():
+@needs_node
+def test_review_screen_shows_the_item_g_warning_beside_the_field():
     """The Item G warning must be visible in the app, not only in Excel."""
-    from app import app as flask_app
+    from app import _result_to_dict
+    from form_labels import review_notes
 
-    flask_app.config["TESTING"] = True
-    html = flask_app.test_client().get("/").get_data(as_text=True)
-    assert 'id="warnings-panel"' in html
-    assert 'id="warnings-list"' in html
-
-    js_path = os.path.join(os.path.dirname(PDF_DIR), "..", "static", "js", "app.js")
-    with open(js_path, encoding="utf-8") as f:
-        js = f.read()
-    assert "renderWarnings()" in js
-    # PDF-derived text goes in via textContent, never innerHTML.
-    assert "li.textContent" in js
+    row = _result_to_dict(extract_k1(os.path.join(PDF_DIR, "test_k1_partner3.pdf")))
+    out = run_app(preview=[{**row, "file_id": "f1", "problems": [], "notes": review_notes(row["warnings"], row["fields"])}])
+    field = out["fields"]["partner_type"]
+    assert field["flagged"]
+    assert field["values"][0]["value"] == ""
+    assert "neither checkbox is marked" in field["notes"][0]
