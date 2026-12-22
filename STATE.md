@@ -9,7 +9,7 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
   verifier-PASSED and committed. Nothing left to do.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 384/384 passing (2026-12-21). Run it from a folder
+- **Last full `pytest` result:** 503/503 passing (2026-12-22). Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
 - **Last verifier verdict:** PASS on the three fixes of `fix/identity-and-small-amounts`,
   2026-12-21, at `fc59602` (three earlier rounds failed and were corrected). The
@@ -137,14 +137,26 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - 2026-12-21: `tests/js_app.py` runs the real `app.js` under Node when Node is
   installed; otherwise those tests skip.
 - 2026-12-21: Known gaps, not fixed: clearing a multi-code cell turns it green although
-  nothing is saved; on the 2025 form, a value printed about 2pt high in Nonrecourse or
-  Withdrawals is dropped with no warning; `See Stmt 24` reads as 24, and `See Statement`
+  nothing is saved; `See Stmt 24` reads as 24, and `See Statement`
   with its number 30pt or more away or on the next line reads as that number; on the
   older layout with no item H or I, a blank partner name can return a label with
   unusual text after it, such as `Distributions (see instructions)`.
 - 2026-12-21: `extractor/identity.py` holds the rules for items B, E and F. A bare 1-23
   is an amount unless its own box label follows it; doubtful ones are left blank with a
   warning (`doubtful_small_numbers`).
+
+- 2026-12-22: Capital account and liability rows (`capital_*`, `liability_*`) never use
+  the "below" rule. `place_amounts` gives them only amounts on their own line: from 8pt
+  above to 4pt below the middle of the label's LAST line ("Qualified nonrecourse
+  financing" takes two). On the 2025 form that matches the field box between the row
+  rules. An amount within 20pt of a row but on no row's line, or on two at once, is
+  "unclear": the nearest row is left blank with a warning (beside the row's own clear
+  amount, a doubtful small number there is dropped). Tested at every 1pt shift from
+  4pt up to 4pt down (`tests/test_row_shift.py`).
+- 2026-12-22: When all six capital amounts are read and beginning + contributions +
+  net income + other - withdrawals != ending, a `capital_account:` warning shows both
+  totals. Withdrawals count as positive whether printed 7,500 or (7,500). Values are
+  never changed.
 
 ## Lessons
 

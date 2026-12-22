@@ -623,42 +623,86 @@ def beginning_column_words(printed_words: list, label_bbox: dict, words: list) -
     return [w for w in words if _center_x(w) < split]
 
 
-def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
-                  limits: dict | None = None) -> dict:
-    """Give every amount word to at most one label. Returns {field_key: [words]}.
+# Capital account and liability rows (Items L and K1) are only about 12pt apart
+# on the 2025 form, and each value sits on its label's own line: in a field box
+# that runs from the row above down to a rule just under the label. So these
+# rows never use the "below" rule. A value belongs to the row whose label line
+# it is on, from _ROW_ABOVE above that line to _SAME_LINE_TOLERANCE below it.
+_ROW_PREFIXES = ("capital_", "liability_")
+_ROW_ABOVE = 8.0
 
-    Owner: the label on the same line to the word's left (closest one), else the
-    nearest label above it within _BELOW_MAX, counting only labels whose column
-    holds the word. Words that fit no label are left unplaced. Words typed into
-    a form field are placed whatever they say, so the caller can flag text that
-    isn't an amount. Box numbers must be in exclude_word_ids: a bare 1-23 inside
-    a label's area otherwise counts as an amount."""
+
+def _row_mid(label_bbox: dict) -> float:
+    """Middle of a row label's last line, where its value is printed.
+
+    "Qualified nonrecourse financing" takes two lines; its amount and its $
+    sit on the second one."""
+    words = label_bbox.get("words") or [label_bbox]
+    last = max(_doctop(w) for w in words)
+    line = [w for w in words if _doctop(w) > last - 3]
+    return sum(_mid(w) for w in line) / len(line)
+
+
+def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
+                  limits: dict | None = None) -> tuple:
+    """Give every amount word to at most one label.
+
+    Returns ({field_key: [words]}, {field_key: [unclear words]}).
+
+    Capital account and liability labels take only amounts on their own row
+    (see _ROW_ABOVE). An amount within _BELOW_MAX of such a row that is on no
+    row's line, or on the line of two rows at once, is unclear: it is listed
+    under the nearest row(s) so the caller can leave them blank with a warning.
+
+    Other labels: the label on the same line to the word's left (closest one),
+    else the nearest label above it within _BELOW_MAX, counting only labels
+    whose column holds the word. Words that fit no label are left unplaced.
+    Words typed into a form field are placed whatever they say, so the caller
+    can flag text that isn't an amount. Box numbers must be in
+    exclude_word_ids: a bare 1-23 inside a label's area otherwise counts as an
+    amount."""
     labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     limits = limits if limits is not None else column_right_limits(words, labels)
+    rows = {k: _row_mid(bb) for k, bb in labels.items() if k.startswith(_ROW_PREFIXES)}
     owners: dict = {}
+    unclear: dict = {}
     for w in words:
         if id(w) in exclude_word_ids:
             continue
         if "form_field" not in w and not is_amount_word(w["text"]):
             continue
         w_mid = _mid(w)
-        same_line, above = [], []
+        same_line, above, on_row, near_row = [], [], [], []
         for key, bb in labels.items():
             if not in_column(w, bb["x0"] - 2, limits[key]):
+                continue
+            if key in rows:
+                d = w_mid - rows[key]
+                if -_ROW_ABOVE <= d <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
+                    on_row.append(key)
+                elif abs(d) <= _BELOW_MAX:
+                    near_row.append((abs(d), key))
                 continue
             d = w_mid - _mid(bb)
             if abs(d) <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
                 same_line.append((bb["x1"], key))
             elif _SAME_LINE_TOLERANCE < d <= _BELOW_MAX:
                 above.append((_mid(bb), key))
-        if same_line:
-            owner = max(same_line)[1]
+        if len(on_row) == 1:
+            owners.setdefault(on_row[0], []).append(w)
+        elif on_row:
+            for key in on_row:
+                unclear.setdefault(key, []).append(w)
+        elif same_line:
+            owners.setdefault(max(same_line)[1], []).append(w)
         elif above:
-            owner = max(above)[1]
-        else:
-            continue
-        owners.setdefault(owner, []).append(w)
-    return owners
+            owners.setdefault(max(above)[1], []).append(w)
+        elif near_row:
+            nearest = min(near_row)[0]
+            for dist, key in near_row:
+                if dist - nearest < 0.5:
+                    unclear.setdefault(key, []).append(w)
+    return owners, unclear
 
 
 def _amounts_without_code(line: str) -> list:
