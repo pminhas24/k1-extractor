@@ -227,7 +227,6 @@ function openReview() {
   const failed = k1s.filter(k => k.problems.length);
   showMessage('review-alert', failed.length
     ? `${plural(failed.length, 'K-1')} could not be read: ${[...new Set(failed.map(fileName))].join(', ')}` : '');
-  $('check-banner').hidden = !k1s.some(k => k.calibrated === false);
   showScreen('review');
 }
 

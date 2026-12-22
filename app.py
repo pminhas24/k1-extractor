@@ -11,7 +11,7 @@ from flask import (
     Flask, request, jsonify, session, send_file, render_template
 )
 from werkzeug.utils import secure_filename
-from extractor.orchestrator import extract_all_k1s
+from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from excel.workbook_builder import build_workbook
@@ -214,6 +214,15 @@ def preview():
     ])
 
 
+def _recheck_capital_total(result: dict) -> None:
+    """Redo the extractor's own capital account check after an amount is edited."""
+    result["warnings"] = [w for w in result["warnings"] if not w.startswith("capital_account:")]
+    warning = _capital_total_warning(_dict_to_result(result).fields)
+    if warning:
+        # No longer true once an amount has been typed in by hand.
+        result["warnings"].append(warning.replace("The amounts are shown as printed. ", ""))
+
+
 @app.route("/edit", methods=["POST"])
 def edit():
     data = _get_session()
@@ -264,6 +273,8 @@ def edit():
                 or w == f"low_confidence: {field_key}"
                 or w.startswith(f"not_found: {field_key} "))
     ]
+    if field_key.startswith("capital_"):
+        _recheck_capital_total(result)
 
     return jsonify({"ok": True})
 

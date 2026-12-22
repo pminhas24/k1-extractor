@@ -131,12 +131,13 @@ def test_preview_and_export_carry_not_calibrated(client):
 
 
 @needs_node
-@pytest.mark.parametrize("calibrated, shown", [
-    (False, "Please check these values against the PDF before using them."), (True, None)])
-def test_review_screen_asks_to_check_uncalibrated_values(calibrated, shown):
-    out = run_app(preview=[k1(calibrated=calibrated,
+@pytest.mark.parametrize("calibrated", [False, True])
+@pytest.mark.parametrize("tax_year", ["2024", "2025", "unknown"])
+def test_review_screen_always_asks_to_check_the_values(calibrated, tax_year):
+    out = run_app(preview=[k1(calibrated=calibrated, tax_year=tax_year,
                               fields={"box_1": value("45,230", "not_calibrated")})])
-    assert out["messages"]["check-banner"] == shown
+    assert out["messages"]["check-banner"] == (
+        "Please check these values against the PDF before using them.")
     assert "calibrat" not in (out["detailHtml"] + out["listHtml"]).lower()
 
 
