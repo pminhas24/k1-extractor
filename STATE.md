@@ -11,9 +11,8 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
 - **Last full `pytest` result:** 731/731 passing (2026-12-22). Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
-- **Last verifier verdict:** PASS on the three fixes of `fix/identity-and-small-amounts`,
-  2026-12-21, at `fc59602` (three earlier rounds failed and were corrected). The
-  branch is stacked on PR #6 (`63f28c8`), whose six fixes also passed.
+- **Last verifier verdict:** PASS on `feat/ui-and-excel-redesign`, 2026-12-22, at `fffae17`
+  (three earlier rounds failed on ID-number removal and were corrected).
 - **Awaiting (2026-12-22):** `feat/ui-and-excel-redesign`, screens and Excel export, not pushed.
 - **Next action:** the user pushes the branch and opens the PR. If new bugs or GOAL.md items surface, resume the same
   RED→fix→green→verify→commit protocol from here.
