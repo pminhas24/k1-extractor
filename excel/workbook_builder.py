@@ -1,255 +1,572 @@
-import os
+"""The Excel export: one sheet, one workbook with a tab per K-1, or one file per PDF.
+
+Rows and their visibility are planned once (_plan), so the workbook and the counts
+shown on the Export screen always agree.
+"""
+import io
+import math
 import re
+import zipfile
+from dataclasses import dataclass, field
 
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from openpyxl.styles import PatternFill, Font, Alignment
-from extractor.models import FieldValue, MultiCodeField
-from extractor.field_map import FIELD_MAP, SECTIONS_ORDER
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
+from openpyxl.worksheet.pagebreak import Break
 
-_INVALID_SHEET_RE = re.compile(r"[\\/:?*\[\]]")
+from extractor.field_map import FIELD_MAP
+from extractor.models import FieldValue
+from form_labels import GROUPS, TEXT_FIELDS, field_name, form_item, problem_text, review_notes
 
+LAYOUTS = ("sheet", "tabs", "files")
+ID_FIELDS = ("partner_ein", "partnership_ein")
+ALL_FIELDS = tuple(key for _, _, keys in GROUPS for key in keys)
+K1S_ACROSS = 4
 
-def sanitize_sheet_name(name: str) -> str:
-    """Strip Excel-invalid characters and truncate to 31 characters."""
-    return _INVALID_SHEET_RE.sub("", ILLEGAL_CHARACTERS_RE.sub("", name))[:31]
+CHECK_FIRST = "Please check these values against the PDF before using them."
+READ, CHECK, CORRECTED = "Read from PDF", "Check", "Corrected by hand"
+BLANK = "—"
 
-
-def _append(ws, row: list) -> None:
-    """Append a row in which text always stays text.
-
-    Values and filenames come from other people's PDFs. openpyxl would store
-    "=..." as a live formula, and refuses control characters outright."""
-    ws.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
-    for cell in ws[ws.max_row]:
-        if isinstance(cell.value, str) and cell.value:
-            cell.data_type = "s"
-            cell.quotePrefix = cell.value.startswith("=")
-
-
-_AMBER = PatternFill("solid", fgColor="FFD966")
-_GREEN = PatternFill("solid", fgColor="C6EFCE")
-_RED   = PatternFill("solid", fgColor="FFC7CE")
-_HEADER_FONT = Font(bold=True)
-
-_ALL_FIELD_KEYS = list(FIELD_MAP.keys())
-
-# Fix 1: these 4 identity fields are already present in the hardcoded first-5 columns
-# of the Analysis sheet; skipping them prevents duplicate headers and data columns.
-_ANALYSIS_SKIP_KEYS = frozenset({"partnership_name", "partnership_ein", "partner_name", "partner_ein"})
-_ANALYSIS_FIELD_KEYS = [k for k in _ALL_FIELD_KEYS if k not in _ANALYSIS_SKIP_KEYS]
+_ACCENT = "0B6B5D"
+_AMBER = PatternFill("solid", fgColor="FFE3A3")
+_HEADER = PatternFill("solid", fgColor=_ACCENT)
+_SECTION = PatternFill("solid", fgColor="E6F2EF")
+_THIN = Side(style="thin", color="D9E0DE")
+_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 
 
-# Identifiers, names and the Schedule K-3 checkbox are text even when they look
-# like numbers; every other field holds a dollar amount.
-_TEXT_FIELD_KEYS = _ANALYSIS_SKIP_KEYS | {"partner_type", "entity_type", "box_16"}
+@dataclass(frozen=True)
+class Choice:
+    """Which fields to show: "filled", "all", or "choose" (only the picked ones)."""
+    show: str = "filled"
+    picked: frozenset = frozenset()
+
+    @property
+    def left_out(self) -> frozenset:
+        """ID numbers that must not be anywhere in the file, not even hidden."""
+        return frozenset(ID_FIELDS) - self.picked if self.show == "choose" else frozenset()
+
+    def hides(self, key: str, filled: bool) -> bool:
+        if self.show == "choose":
+            return key not in self.picked
+        return self.show == "filled" and not filled
+
+
+# ---------------------------------------------------------------- amounts and text
 
 # Dollar amounts as printed or typed: 12000, 1,234.56, $1,234, -250, (1,234).
 _AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?)(\))?")
 
 
-def _write_amount(cell, text: str) -> None:
-    """Turn an amount cell into a real number; parentheses and a minus are
-    negative. Anything that isn't clearly one amount stays as typed."""
+def _amount(text: str):
+    """The number in the text, or None when it isn't clearly one amount."""
     match = _AMOUNT_RE.fullmatch(text.strip())
     if not match:
-        return
+        return None
     opening, minus, digits, cents, closing = match.groups()
     if bool(opening) != bool(closing) or (opening and minus):
-        return
+        return None
     digits = digits.replace(",", "")
     number = float(digits) if cents else int(digits)
-    cell.value = -number if opening or minus else number
-    cell.number_format = "#,##0.00;(#,##0.00)" if cents else "#,##0;(#,##0)"
+    return -number if opening or minus else number
 
 
-def _field_display(field_val) -> str:
-    if isinstance(field_val, list):
-        return "; ".join(f"{mc.code}={mc.value}" for mc in field_val)
-    if isinstance(field_val, FieldValue):
-        return field_val.value if field_val.value else "—"
-    return "—"
+_ID_RE = re.compile(r"(?<!\d)(?:\d{3}[-_. ]?\d{2}[-_. ]?\d{4}|\d{2}[-_. ]?\d{7})(?!\d)")
 
 
-def _field_confidence(field_val) -> str:
-    if isinstance(field_val, list):
-        return "high" if field_val else "not_found"
-    if isinstance(field_val, FieldValue):
-        return field_val.confidence
-    return "not_found"
+class _Redactor:
+    """Takes ID numbers that were left out of a file out of all its other text too."""
+
+    def __init__(self, results, left_out):
+        self.active = bool(left_out)
+        numbers = {str(v) for r in results for key in left_out
+                   for v in (_value(r, key).value, getattr(r, key)) if v}
+        patterns = []
+        for number in numbers:
+            digits = re.sub(r"\D", "", number)
+            if len(digits) >= 4:
+                patterns += [re.escape(number), r"[-_. ]?".join(digits)]
+        self.known = re.compile(
+            "|".join(rf"(?<!\d){p}(?!\d)" for p in sorted(patterns, key=len, reverse=True))) if patterns else None
+
+    def is_known(self, text: str) -> bool:
+        """A left-out number sitting in an amount box is text to remove, not an amount."""
+        return bool(self.known and self.known.fullmatch(text.strip()))
+
+    def __call__(self, text: str) -> str:
+        if not self.active:
+            return text
+        if self.known:
+            text = self.known.sub("[left out]", text)
+        return _ID_RE.sub("[left out]", text)
 
 
-# Human-readable confidence labels for the partner sheets' Confidence column.
-_CONFIDENCE_LABELS = {
-    "high": "High",
-    "low": "Low (check)",
-    "not_found": "Not found",
-    "not_calibrated": "Not calibrated",
-}
+def _without_ids(text: str) -> str:
+    """For file and tab names, which never carry an ID number."""
+    return re.sub(r"\s{2,}", " ", _ID_RE.sub("", ILLEGAL_CHARACTERS_RE.sub("", text))).strip(" -_.,'")
 
 
-def _confidence_label(field_val) -> str:
-    """Label for one FieldValue or MultiCodeField (None when the field is missing)."""
-    if field_val is None:
-        return _CONFIDENCE_LABELS["not_found"]
-    if field_val.corrected:
-        return "Corrected by hand"
-    return _CONFIDENCE_LABELS.get(field_val.confidence, field_val.confidence)
+def _unique(name: str, used: set, limit: int) -> str:
+    """name, or "name (2)" and so on. Excel and Windows ignore case, so this does too."""
+    candidate, n = name[:limit].strip(), 1
+    while candidate.lower() in used:
+        n += 1
+        suffix = f" ({n})"
+        candidate = name[:limit - len(suffix)].strip() + suffix
+    used.add(candidate.lower())
+    return candidate
 
 
-def _needs_check(field_val) -> bool:
-    """Low confidence and not yet corrected by a person: shown amber."""
-    return field_val is not None and field_val.confidence == "low" and not field_val.corrected
+_INVALID_SHEET_RE = re.compile(r"[\\/:?*\[\]\x00-\x1f]")
 
 
-def _build_analysis_sheet(ws, results):
-    # Fix 1: only include identity columns once (hardcoded first 5);
-    # skip those same fields from the FIELD_MAP loop.
-    headers = (
-        ["Partner Name", "Partner EIN", "Partnership Name", "Partnership EIN", "Tax Year"]
-        + [FIELD_MAP[k]["display_name"] for k in _ANALYSIS_FIELD_KEYS]
-    )
-    _append(ws, headers)
-    for cell in ws[1]:
-        cell.font = _HEADER_FONT
-
-    for result in results:
-        row = [
-            result.partner_name,
-            result.partner_ein,
-            result.partnership_name,
-            result.partnership_ein,
-            result.tax_year,
-        ]
-        for key in _ANALYSIS_FIELD_KEYS:
-            fv = result.fields.get(key)
-            row.append(_field_display(fv))
-        _append(ws, row)
-
-        row_idx = ws.max_row
-        first_field_col = len(row) - len(_ANALYSIS_FIELD_KEYS) + 1
-        for col, key in enumerate(_ANALYSIS_FIELD_KEYS, start=first_field_col):
-            fv = result.fields.get(key)
-            # A multi-code box joins its codes in one cell ("Z=12,000; AH=3,500"), so it stays text.
-            if key not in _TEXT_FIELD_KEYS and isinstance(fv, FieldValue):
-                _write_amount(ws.cell(row=row_idx, column=col), fv.value)
-        fill = _GREEN if not result.warnings and not result.errors else (
-            _RED if result.errors else _AMBER
-        )
-        for cell in ws[row_idx]:
-            cell.fill = fill
+def sanitize_sheet_name(name: str) -> str:
+    """Strip characters Excel refuses, and ID numbers, and truncate to 31 characters."""
+    return _without_ids(_INVALID_SHEET_RE.sub("", name))[:31].strip(" '")
 
 
-def _build_summary_sheet(ws, results, calibrated: bool = True):
-    # Fix 4: show a note row when running without a calibration file.
-    if not calibrated:
-        ws.merge_cells("A1:F1")
-        note_cell = ws["A1"]
-        note_cell.value = (
-            "Not calibrated: there is no calibration file for this tax year, so "
-            "extracted values were not position-checked and are labelled "
-            "\"Not calibrated\". Run calibrate.py for validated confidence scoring."
-        )
-        note_cell.font = Font(italic=True, color="595959")
-        note_cell.alignment = Alignment(wrap_text=True)
-        ws.row_dimensions[1].height = 30
+# ----------------------------------------------------------------- what is on a K-1
 
-    _append(ws, ["Partner Name", "Partner EIN", "Partnership Name", "Tax Year", "Warnings", "Errors"])
-    header_row = ws.max_row
-    for cell in ws[header_row]:
-        cell.font = _HEADER_FONT
-
-    for result in results:
-        row = [
-            result.partner_name,
-            result.partner_ein,
-            result.partnership_name,
-            result.tax_year,
-            len(result.warnings),
-            len(result.errors),
-        ]
-        _append(ws, row)
-        row_idx = ws.max_row
-        fill = _GREEN if not result.warnings and not result.errors else (
-            _RED if result.errors else _AMBER
-        )
-        for cell in ws[row_idx]:
-            cell.fill = fill
+def _value(result, key: str):
+    """The FieldValue (or list of codes) for one field; blank when it is missing."""
+    if key == "tax_year":
+        return FieldValue("" if result.tax_year == "unknown" else result.tax_year, "high")
+    fv = result.fields.get(key)
+    if fv is None:
+        text = getattr(result, key, "") or ""      # names and ID numbers
+        return FieldValue(text, "high" if text else "not_found")
+    return fv
 
 
-def _build_partner_sheet(ws, result):
-    _append(ws, ["Field", "Value", "Confidence"])
-    for cell in ws[1]:
-        cell.font = _HEADER_FONT
+def _is_low(fv) -> bool:
+    return fv.confidence == "low" and not fv.corrected
 
-    for section in SECTIONS_ORDER:
-        section_fields = [
-            (key, defn) for key, defn in FIELD_MAP.items()
-            if defn["section"] == section
-        ]
-        if not section_fields:
-            continue
 
-        _append(ws, [f"── {section} ──", "", ""])
-        ws[ws.max_row][0].font = Font(bold=True)
+@dataclass
+class _K1:
+    """One readable K-1 with its warnings worked out once."""
+    result: object
+    notes: list
+    flagged: set = field(init=False)     # fields that must stay visible
+    unplaced: set = field(init=False)    # letter-code boxes whose warning is about no listed code
 
-        for key, defn in section_fields:
-            fv = result.fields.get(key)
+    def __post_init__(self):
+        self.flagged = {n["field"] for n in self.notes if n["field"]}
+        if any(n["group"] == "capital" for n in self.notes):
+            self.flagged |= {k for k in FIELD_MAP if k.startswith("capital_")}
+        self.unplaced = {
+            key for key in self.flagged if FIELD_MAP.get(key, {}).get("multi_code")
+            and not any(_is_low(mc) for mc in self.codes(key).values())}
+
+    def codes(self, key: str) -> dict:
+        """{(code, occurrence): value} for a letter-code box."""
+        fv, found = _value(self.result, key), {}
+        for mc in fv if isinstance(fv, list) else []:
+            n = 0
+            while (mc.code, n) in found:
+                n += 1
+            found[(mc.code, n)] = mc
+        return found
+
+    def cell(self, key: str, code) -> tuple:
+        """(text, status) for one row of this K-1."""
+        if code is None:
+            fv = _value(self.result, key)
             if isinstance(fv, list):
-                for mc in fv:
-                    label = f"  {defn['display_name']} Code {mc.code}"
-                    _append(ws, [label, mc.value, _confidence_label(mc)])
-                    _write_amount(ws[ws.max_row][1], mc.value)
-                    if _needs_check(mc):
-                        ws[ws.max_row][1].fill = _AMBER
-            else:
-                display = _field_display(fv)
-                _append(ws, [defn["display_name"], display, _confidence_label(fv)])
-                if key not in _TEXT_FIELD_KEYS:
-                    _write_amount(ws[ws.max_row][1], display)
-                if _needs_check(fv):
-                    ws[ws.max_row][1].fill = _AMBER
+                fv = None
+            check = key in self.flagged and not key.startswith("capital_")
+            if key.startswith("capital_"):
+                check = any(n["field"] == key or (n["group"] == "capital" and key == "capital_ending")
+                            for n in self.notes)
+        else:
+            fv, check = self.codes(key).get(code), False
+        text = fv.value if fv else ""
+        if check or (fv and _is_low(fv)):
+            return text, CHECK
+        if fv and fv.corrected:
+            return text, CORRECTED
+        return text, READ if text else ""
+
+    @property
+    def status(self) -> str:
+        if self.notes:
+            return CHECK
+        values = [v for fv in self.result.fields.values() for v in (fv if isinstance(fv, list) else [fv])]
+        return CORRECTED if any(v.corrected for v in values) else READ
+
+    @property
+    def title(self) -> str:
+        return self.result.partner_name or "Partner name missing"
 
 
-def _build_warnings_sheet(ws, results):
-    _append(ws, ["Source File", "Field", "Issue"])
-    for cell in ws[1]:
-        cell.font = _HEADER_FONT
-
-    for result in results:
-        # Fix 3: show only the filename, not the full temp path.
-        filename = os.path.basename(result.source_file)
-        for warning in result.warnings:
-            _append(ws, [filename, warning, ""])
-        for error in result.errors:
-            _append(ws, [filename, "ERROR", error])
-            ws[ws.max_row][2].fill = _RED
+@dataclass
+class _Row:
+    key: str
+    item: str
+    name: str
+    cells: list      # (text, status) per K-1
+    hidden: bool
 
 
-def build_workbook(results: list) -> Workbook:
-    """Build and return an openpyxl Workbook from a list of ExtractionResult objects."""
+def _plan(k1s: list, choice: Choice) -> list:
+    """[(section title, [_Row, ...]), ...] for K-1s shown side by side."""
+    sections = []
+    for _, title, keys in GROUPS:
+        rows = []
+        for key in keys:
+            if key in choice.left_out:
+                continue
+            flagged = any(key in k.flagged for k in k1s)
+            codes = sorted({c for k in k1s for c in k.codes(key)}, key=lambda c: (len(c[0]), c))
+            if not codes or any(key in k.unplaced for k in k1s):
+                codes = [None, *codes]
+            for code in codes:
+                cells = [k.cell(key, code) for k in k1s]
+                filled = any(text or status for text, status in cells)
+                rows.append(_Row(key, f"{form_item(key)} {code[0] if code else ''}".strip(), field_name(key),
+                                 cells, hidden=not flagged and choice.hides(key, filled)))
+        if rows:
+            sections.append((title, rows))
+    return sections
+
+
+def _split(results: list) -> tuple:
+    """(readable K-1s, results that could not be read)."""
+    return ([_K1(r, review_notes(r.warnings, r.fields)) for r in results if not r.errors],
+            [r for r in results if r.errors])
+
+
+def _blocks(k1s: list) -> list:
+    return [k1s[i:i + K1S_ACROSS] for i in range(0, len(k1s), K1S_ACROSS)]
+
+
+def field_counts(results: list, layout: str, choice: Choice) -> dict:
+    """How many fields the export shows and hides, and which are special cases."""
+    k1s, _ = _split(results)
+    plans = [_plan(b, choice) for b in (_blocks(k1s) if layout == "sheet" else [[k] for k in k1s])]
+    shown = {row.key for plan in plans for _, rows in plan for row in rows if not row.hidden}
+    named = lambda keys: [f"{form_item(k)} {field_name(k)}".strip() for k in ALL_FIELDS if k in keys]  # noqa: E731
+    return {
+        "shown": len(shown),
+        "hidden": len(ALL_FIELDS) - len(shown) - len(choice.left_out),
+        "left_out": named(choice.left_out),
+        "kept": named(shown - choice.picked) if choice.show == "choose" else [],
+    }
+
+
+# --------------------------------------------------------------------- writing cells
+
+class _Sheet:
+    """A worksheet with this export's look. All text passes through write()."""
+
+    def __init__(self, ws, redact, widths: list, landscape: bool = False):
+        self.ws, self.redact, self.row = ws, redact, 0
+        self.widths = widths
+        for i, width in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(i)].width = width
+        ws.sheet_view.showGridLines = False
+        ws.page_setup.paperSize = ws.PAPERSIZE_LETTER
+        ws.page_setup.orientation = "landscape" if landscape else "portrait"
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+        ws.page_margins.left = ws.page_margins.right = ws.page_margins.top = 0.5
+        ws.page_margins.bottom = 0.6
+        ws.oddFooter.center.text = "Page &P of &N"
+
+    def write(self, column: int, value, keep_ids: bool = False, **style):
+        """Text always stays text: values come from other people's PDFs, and
+        openpyxl would store "=..." as a live formula and refuses control characters."""
+        cell = self.ws.cell(self.row, column)
+        if isinstance(value, str):
+            value = ILLEGAL_CHARACTERS_RE.sub("", value)
+            if not keep_ids:
+                value = self.redact(value)
+        cell.value = value
+        if isinstance(value, str) and value:
+            cell.data_type = "s"
+            cell.quotePrefix = value.startswith("=")
+        for name, setting in style.items():
+            setattr(cell, name, setting)
+        return cell
+
+    def line(self, text: str, size: int = 11, **font):
+        self.row += 1
+        self.write(1, text, font=Font(size=size, **font), alignment=Alignment(vertical="center"))
+        self.ws.row_dimensions[self.row].height = size * 1.6
+        return self.row
+
+    def header(self, values: list, centered_from: int = 99):
+        self.row += 1
+        for i, value in enumerate(values, start=1):
+            self.write(i, value, font=Font(bold=True, color="FFFFFF"), fill=_HEADER, border=_BORDER,
+                       alignment=Alignment(wrap_text=True, vertical="center",
+                                           horizontal="right" if i >= centered_from else "left"))
+        self.fit_height(values)
+
+    def fit_height(self, values: list):
+        """Rows with wrapped text get their height here, so every program shows it all."""
+        lines = 1
+        for width, value in zip(self.widths, values):
+            text = str(value)
+            length = len(text) + 0.3 * sum(c.isupper() for c in text)    # capitals are wider
+            if length > width * 1.05:
+                lines = max(lines, math.ceil(length / (width * 0.9)))
+        self.ws.row_dimensions[self.row].height = 15 * lines + 3
+
+    def section(self, title: str, columns: int):
+        self.row += 1
+        for i in range(1, columns + 1):
+            self.write(i, title if i == 1 else None, font=Font(bold=True, color=_ACCENT), fill=_SECTION,
+                       border=Border(top=_THIN, bottom=_THIN))
+        self.ws.row_dimensions[self.row].height = 18
+
+    def value(self, column: int, key: str, text: str, status: str):
+        """One K-1 value: a real number where it is one, amber when it needs a check."""
+        number = None if key in TEXT_FIELDS or self.redact.is_known(text) else _amount(text)
+        if key == "capital_withdrawals" and number is not None:
+            number = -abs(number)      # money out, whichever way the PDF prints it
+        cell = self.write(
+            column, text or BLANK if number is None else number, keep_ids=key in ID_FIELDS, border=_BORDER,
+            font=Font(color=_ACCENT, bold=True) if status == CORRECTED
+            else Font(color="000000" if text else "8A9896"),
+            alignment=Alignment(horizontal="right", vertical="center", wrap_text=True))
+        if number is not None:
+            cell.number_format = "#,##0.00;(#,##0.00)" if isinstance(number, float) else "#,##0;(#,##0)"
+        if status == CHECK:
+            cell.fill = _AMBER
+
+    def hide(self, rows: list):
+        """Hide rows in a collapsed outline group, so one click shows them again."""
+        for row in rows:
+            dimension = self.ws.row_dimensions[row]
+            dimension.hidden, dimension.outlineLevel = True, 1
+        for row in rows:
+            if row + 1 not in rows:
+                self.ws.row_dimensions[row + 1].collapsed = True
+        if rows:
+            self.ws.sheet_format.outlineLevelRow = 1
+
+    def fields(self, sections: list, with_status: bool) -> list:
+        """Write planned rows; returns the row numbers to hide."""
+        hidden = []
+        for title, rows in sections:
+            self.section(title, columns=2 + len(rows[0].cells) + with_status)
+            if all(row.hidden for row in rows):
+                hidden.append(self.row)
+            for row in rows:
+                self.row += 1
+                side = Alignment(vertical="center", wrap_text=True)
+                self.write(1, row.item, border=_BORDER, font=Font(color="5A6967"), alignment=side)
+                self.write(2, row.name, border=_BORDER, alignment=side)
+                for i, (text, status) in enumerate(row.cells):
+                    self.value(3 + i, row.key, text, status)
+                shown = [row.item, row.name, *(text for text, _ in row.cells)]
+                if with_status:
+                    status = row.cells[0][1]
+                    self.write(4, status, border=_BORDER, alignment=Alignment(vertical="center", indent=1),
+                               **({"fill": _AMBER} if status == CHECK else {}))
+                    shown.append(status)
+                self.fit_height(shown)
+                if row.hidden:
+                    hidden.append(self.row)
+        return hidden
+
+
+def _hidden_note(n: int) -> str:
+    if not n:
+        return ""
+    return (f"{n} rows are hidden. Click the 2 at the top left to show them." if n > 1
+            else "1 row is hidden. Click the 2 at the top left to show it.")
+
+
+def _new_sheet(wb, name: str, used: set, redact, widths: list) -> _Sheet:
+    return _Sheet(wb.create_sheet(_unique(sanitize_sheet_name(name) or "K-1", used, 31)), redact, widths)
+
+
+# --------------------------------------------------------------------------- sheets
+
+def _count(n: int, thing: str) -> str:
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
+
+
+def _write_side_by_side(sheet: _Sheet, k1s: list, choice: Choice):
+    ws = sheet.ws
+    sheet.line("Schedule K-1 values", 16, bold=True)
+    sheet.line(f"{_count(len(k1s), 'K-1')}. {CHECK_FIRST}")
+    sheet.line("Amber: check against the PDF. Bold green: corrected by hand.", color="5A6967")
+    note_row = sheet.line("")
+    hidden, first_header = [], sheet.row + 1
+    blocks = _blocks(k1s)
+    for n, block in enumerate(blocks):
+        if n:
+            # Each block of K-1s starts on its own printed page.
+            ws.row_breaks.append(Break(id=sheet.row))
+            sheet.row += 1
+        sheet.header(["On the form", "Field", *(k.title for k in block)], centered_from=3)
+        sheet.row += 1
+        for i, text in enumerate(["", "Status", *(k.status for k in block)], start=1):
+            sheet.write(i, text, border=_BORDER, font=Font(bold=i > 2), fill=_AMBER if text == CHECK else _SECTION,
+                        alignment=Alignment(horizontal="right" if i > 2 else "left", vertical="center"))
+        ws.row_dimensions[sheet.row].height = 18
+        if not n:
+            # With several blocks the names change on the way down, so only
+            # the labels and the title stay in view.
+            ws.freeze_panes = f"C{first_header if len(blocks) > 1 else sheet.row + 1}"
+            if len(blocks) == 1:
+                ws.print_title_rows = f"{first_header}:{sheet.row}"
+        hidden += sheet.fields(_plan(block, choice), with_status=False)
+    sheet.hide(hidden)
+    sheet.row = note_row
+    sheet.write(1, _hidden_note(len(hidden)), font=Font(bold=True, color=_ACCENT))
+
+
+def _write_k1(sheet: _Sheet, k1: _K1, choice: Choice, names: dict):
+    ws = sheet.ws
+    sheet.line(k1.title, 16, bold=True)
+    sheet.line(f"From {_file_label(k1.result, names)}", color="5A6967")
+    sheet.line(CHECK_FIRST)
+    note_row = sheet.line("")
+    sheet.header(["On the form", "Field", "Value", "Status"])
+    ws.cell(sheet.row, 3).alignment = Alignment(horizontal="right", vertical="center")
+    ws.freeze_panes = f"C{sheet.row + 1}"
+    ws.cell(sheet.row, 4).alignment = Alignment(vertical="center", indent=1)
+    ws.print_title_rows = f"1:{sheet.row}"      # the partner's name is on every page
+    hidden = sheet.fields(_plan([k1], choice), with_status=True)
+    sheet.hide(hidden)
+    sheet.row = note_row
+    sheet.write(1, _hidden_note(len(hidden)), font=Font(bold=True, color=_ACCENT))
+
+
+def _write_table(sheet: _Sheet, header: list, rows: list, empty: str):
+    """A plain table: rows are lists of (value, style) or plain values."""
+    sheet.header(header)
+    sheet.ws.freeze_panes = f"A{sheet.row + 1}"
+    sheet.ws.print_title_rows = f"{sheet.row}:{sheet.row}"
+    if not rows:
+        sheet.line(empty)
+    for row in rows:
+        sheet.row += 1
+        for i, value in enumerate(row, start=1):
+            keep = header[i - 1] in (field_name(k) for k in ID_FIELDS)
+            sheet.write(i, value, keep_ids=keep, border=_BORDER,
+                        alignment=Alignment(wrap_text=True, vertical="top",
+                                            horizontal="center" if isinstance(value, int) else "left"),
+                        **({"fill": _AMBER} if value == CHECK else {}))
+        sheet.fit_height(row)
+
+
+def _write_overview(sheet: _Sheet, results: list, tabs: dict, choice: Choice, names: dict):
+    sheet.line("Schedule K-1 overview", 16, bold=True)
+    sheet.line(f"{_count(len(results), 'K-1')}. {CHECK_FIRST}")
+    ids = {key: key not in choice.left_out for key in ID_FIELDS}
+    header = ["Partner", *([field_name("partner_ein")] if ids["partner_ein"] else []),
+              "Partnership", *([field_name("partnership_ein")] if ids["partnership_ein"] else []),
+              "Tax year", "Status", "To check", "File"]
+    rows = []
+    for r in results:
+        k1 = _K1(r, review_notes(r.warnings, r.fields))
+        rows.append([
+            k1.title if not r.errors else "Could not be read",
+            *([_value(r, "partner_ein").value] if ids["partner_ein"] else []), r.partnership_name,
+            *([_value(r, "partnership_ein").value] if ids["partnership_ein"] else []),
+            _value(r, "tax_year").value, CHECK if r.errors else k1.status, len(k1.notes) + len(r.errors),
+            _file_label(r, names)])
+    first = sheet.row + 2
+    _write_table(sheet, header, rows, "No K-1s.")
+    for i, r in enumerate(results):
+        if id(r) in tabs:
+            cell = sheet.ws.cell(first + i, 1)
+            target = tabs[id(r)].replace("'", "''")
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{target}'!A1")
+            cell.font = Font(color=_ACCENT, underline="single")
+
+
+def _write_warnings(sheet: _Sheet, results: list, choice: Choice, names: dict):
+    sheet.line("What to check", 16, bold=True)
+    rows = []
+    for r in results:
+        who = [_file_label(r, names), r.partner_name or ("" if r.errors else "Partner name missing")]
+        for note in review_notes(r.warnings, r.fields):
+            key = note["field"]
+            message = note["message"]
+            if key in choice.left_out:
+                message = "This number needs a check against the PDF. It was left out of this file."
+            label = "Capital account" if note["group"] == "capital" else "Whole K-1"
+            if key:
+                label = f"{form_item(key)}: {field_name(key)}"
+            rows.append([*who, label, message])
+        rows += [[*who, "Whole PDF", problem_text(error)] for error in r.errors]
+    _write_table(sheet, ["File", "Partner", "Field", "What to check"], rows, "No warnings.")
+
+
+def _file_label(result, names: dict) -> str:
+    """The PDF's name as the user knows it, never the temporary path."""
+    return names.get(result.source_file) or re.split(r"[\\/]", result.source_file)[-1]
+
+
+# ------------------------------------------------------------------------ workbooks
+
+def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(), names: dict = None,
+                   overview: bool = True) -> Workbook:
+    """One workbook: layout "sheet" (K-1s side by side) or "tabs" (one tab for each).
+
+    names: the name to show for each source_file."""
+    names = names or {}
+    redact = _Redactor(results, choice.left_out)
+    k1s, _ = _split(results)
     wb = Workbook()
-    wb.remove(wb.active)  # Remove default sheet
+    wb.remove(wb.active)
+    wb.properties.creator = "K-1 Extractor"
+    wb.properties.title = "Schedule K-1 export"
+    # "History" is a name Excel keeps for itself.
+    used = {"overview", "warnings", "k-1s", "history"}
 
-    calibrated = not results or all(getattr(r, "calibrated", True) for r in results)
-
-    ws_analysis = wb.create_sheet("Analysis")
-    _build_analysis_sheet(ws_analysis, results)
-
-    ws_summary = wb.create_sheet("Summary")
-    _build_summary_sheet(ws_summary, results, calibrated)
-
-    seen_names = {}
-    for result in results:
-        raw = result.partner_name or os.path.basename(result.source_file)
-        base_name = sanitize_sheet_name(raw)[:28]
-        count = seen_names.get(base_name, 0)
-        seen_names[base_name] = count + 1
-        sheet_name = sanitize_sheet_name(base_name if count == 0 else f"{base_name} ({count})")
-        ws_partner = wb.create_sheet(sheet_name)
-        _build_partner_sheet(ws_partner, result)
-
-    ws_warnings = wb.create_sheet("Warnings")
-    _build_warnings_sheet(ws_warnings, results)
-
+    if layout == "sheet":
+        across = min(len(k1s), K1S_ACROSS)
+        widths = [12, 36, *([36] if across <= 1 else [23] * across)]
+        _write_side_by_side(_Sheet(wb.create_sheet("K-1s"), redact, widths), k1s, choice)
+    else:
+        if overview:
+            id_width = {key: [18] if key not in choice.left_out else [] for key in ID_FIELDS}
+            first = _Sheet(wb.create_sheet("Overview"), redact, [
+                28, *id_width["partner_ein"], 32, *id_width["partnership_ein"], 10, 18, 10, 30], landscape=True)
+        tabs = {}
+        for k1 in k1s:
+            fallback = re.sub(r"\.pdf$", "", _file_label(k1.result, names), flags=re.I)
+            name = sanitize_sheet_name(k1.result.partner_name) or fallback
+            sheet = _new_sheet(wb, name, used, redact, [12, 36, 28, 18])
+            tabs[id(k1.result)] = sheet.ws.title
+            _write_k1(sheet, k1, choice, names)
+        if overview:
+            _write_overview(first, results, tabs, choice, names)
+    _write_warnings(_Sheet(wb.create_sheet("Warnings"), redact, [30, 26, 36, 62], landscape=True), results, choice, names)
     return wb
+
+
+_RESERVED_FILE_RE = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)", re.I)
+
+
+def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> bytes:
+    """One workbook for each PDF, together in a zip file."""
+    names = names or {}
+    by_file = {}
+    for result in results:
+        by_file.setdefault(result.source_file, []).append(result)
+    used, buffer = set(), io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for group in by_file.values():
+            stem = re.sub(r"\.pdf$", "", _file_label(group[0], names), flags=re.I)
+            stem = _without_ids(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)) or "K-1"
+            if _RESERVED_FILE_RE.fullmatch(stem):
+                stem = f"K-1 {stem}"
+            wb = build_workbook(group, "tabs", choice, names, overview=len(group) > 1)
+            archive.writestr(f"{_unique(stem, used, 100)}.xlsx", workbook_bytes(wb))
+    return buffer.getvalue()
+
+
+def workbook_bytes(wb: Workbook) -> bytes:
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()

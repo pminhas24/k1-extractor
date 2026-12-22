@@ -29,28 +29,28 @@ def test_form_items():
     ("something new", None, None, "Something new"),
 ])
 def test_warnings_become_plain_english_beside_their_field(warning, field, group, start):
-    (note,) = review_notes({"warnings": [warning], "fields": {}})
+    (note,) = review_notes([warning], {})
     assert (note["field"], note["group"]) == (field, group)
     assert note["message"].startswith(start)
     assert not re.search(r"[a-z]_[a-z0-9]", note["message"])
 
 
 def test_repeated_warnings_are_listed_once():
-    assert len(review_notes({"warnings": ["low_confidence: box_20"] * 3, "fields": {}})) == 1
+    assert len(review_notes(["low_confidence: box_20"] * 3, {})) == 1
 
 
 def test_a_low_value_without_its_own_warning_still_gets_one():
     low = {"value": "1", "confidence": "low", "corrected": False}
     fields = {"box_1": low, "box_2": {**low, "corrected": True}, "box_20": [{**low, "code": "Z"}]}
-    assert [n["field"] for n in review_notes({"warnings": [], "fields": fields})] == ["box_1", "box_20"]
+    assert [n["field"] for n in review_notes([], fields)] == ["box_1", "box_20"]
 
 
 def test_a_pdf_with_nothing_readable_says_so():
     blank = {"value": "", "confidence": "not_found", "corrected": False}
-    notes = review_notes({"warnings": [], "fields": {"box_1": blank, "box_20": []}})
+    notes = review_notes([], {"box_1": blank, "box_20": []})
     assert [n["field"] for n in notes] == [None]
     assert notes[0]["message"].startswith("Nothing could be read from this PDF.")
-    zero = review_notes({"warnings": [], "fields": {"box_1": {**blank, "value": "0"}}})
+    zero = review_notes([], {"box_1": {**blank, "value": "0"}})
     assert zero == []
 
 

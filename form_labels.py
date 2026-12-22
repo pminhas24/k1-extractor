@@ -20,7 +20,7 @@ _DEDUCTIONS_AND_OTHER = tuple(f"box_{n}" for n in range(12, 21))
 
 # (id, title, field keys) in the order of the Review screen.
 GROUPS = [
-    ("partnership", "Partnership", ["partnership_name", "partnership_ein", "tax_year"]),
+    ("partnership", "Partnership", ["partnership_ein", "partnership_name", "tax_year"]),
     ("partner", "Partner", ["partner_name", "partner_ein", "partner_type", "entity_type"]),
     ("income", "Income", [k for k in FIELD_MAP
                           if k.startswith("box_") and k not in _DEDUCTIONS_AND_OTHER]),
@@ -56,6 +56,7 @@ def field_options() -> list:
         "text": key in TEXT_FIELDS,
         "multi": FIELD_MAP.get(key, {}).get("multi_code", False),
         "editable": key != "tax_year",
+        "is_id": key in ("partner_ein", "partnership_ein"),
     } for group, _, keys in GROUPS for key in keys]
 
 
@@ -94,26 +95,26 @@ def _note(warning: str) -> dict:
     return {"field": None, "group": None, "message": _sentence(warning)}
 
 
-def review_notes(result: dict) -> list:
-    """Everything a person should check on one serialized K-1, without repeats.
+def review_notes(warnings: list, fields: dict) -> list:
+    """Everything a person should check on one K-1, without repeats. Field values
+    may be FieldValue/MultiCodeField objects or the same thing serialized.
 
     A field still marked "low" with no warning of its own gets a general one, so
     a flagged box always says why."""
-    fields = result.get("fields", {})
+    values = {key: [v if isinstance(v, dict) else vars(v) for v in (fv if isinstance(fv, list) else [fv])]
+              for key, fv in fields.items()}
     notes = []
-    if fields and not any(v["value"] for fv in fields.values()
-                          for v in (fv if isinstance(fv, list) else [fv])):
+    if fields and not any(v["value"] for vs in values.values() for v in vs):
         # A scan or another document comes back as a K-1 with nothing in it.
         notes.append({"field": None, "group": None, "message": _NOTHING_READ})
-    for warning in result.get("warnings", []):
+    for warning in warnings:
         note = _note(warning)
         if note not in notes:
             notes.append(note)
     explained = {n["field"] for n in notes}
-    for key, fv in fields.items():
-        values = fv if isinstance(fv, list) else [fv]
+    for key, vs in values.items():
         if key in FIELD_MAP and key not in explained and any(
-                v["confidence"] == "low" and not v.get("corrected") for v in values):
+                v["confidence"] == "low" and not v.get("corrected") for v in vs):
             notes.append({"field": key, "group": None, "message": _CHECK_VALUE})
     return notes
 

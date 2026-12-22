@@ -1,6 +1,6 @@
-import pytest
 from excel.workbook_builder import build_workbook
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
+from tests.xl import table
 
 
 def _make_result(partner_name="John Smith", tax_year="2024", warnings=None, errors=None):
@@ -26,52 +26,35 @@ def _make_result(partner_name="John Smith", tax_year="2024", warnings=None, erro
     )
 
 
-def test_workbook_has_wide_sheet():
-    wb = build_workbook([_make_result()])
-    assert "Analysis" in wb.sheetnames
+def _values(ws):
+    return [cell.value for row in ws.iter_rows() for cell in row if cell.value is not None]
 
 
-def test_workbook_has_summary_sheet():
-    wb = build_workbook([_make_result()])
-    assert "Summary" in wb.sheetnames
+def test_one_sheet_layout_has_the_k1s_and_the_warnings():
+    assert build_workbook([_make_result()], "sheet").sheetnames == ["K-1s", "Warnings"]
 
 
-def test_workbook_has_partner_sheet():
-    wb = build_workbook([_make_result(partner_name="John Smith")])
-    assert any("John Smith" in name for name in wb.sheetnames)
+def test_tabs_layout_has_overview_a_tab_per_k1_and_warnings():
+    wb = build_workbook([_make_result("Alice"), _make_result("Bob")], "tabs")
+    assert wb.sheetnames == ["Overview", "Alice", "Bob", "Warnings"]
 
 
-def test_workbook_has_warnings_sheet():
-    wb = build_workbook([_make_result(warnings=["low_confidence: box_1"])])
-    assert "Warnings" in wb.sheetnames
+def test_one_sheet_has_one_column_per_k1():
+    ws = build_workbook([_make_result("Alice"), _make_result("Bob")], "sheet")["K-1s"]
+    header = next(r for r in ws.iter_rows(values_only=True) if r[0] == "On the form")
+    assert header == ("On the form", "Field", "Alice", "Bob")
 
 
-def test_analysis_sheet_has_one_row_per_result():
-    results = [_make_result("Alice"), _make_result("Bob")]
-    wb = build_workbook(results)
-    ws = wb["Analysis"]
-    # Row 1 is header; rows 2+ are data.
-    assert ws.max_row == 3
-
-
-def test_summary_row_count():
-    results = [_make_result("Alice"), _make_result("Bob")]
-    wb = build_workbook(results)
-    ws = wb["Summary"]
-    assert ws.max_row == 3  # header + 2 data rows
+def test_overview_has_one_row_per_k1():
+    ws = build_workbook([_make_result("Alice"), _make_result("Bob")], "tabs")["Overview"]
+    assert [r[0] for r in table(ws, "Partner")] == ["Alice", "Bob"]
 
 
 def test_partner_sheet_has_box_1_value():
-    result = _make_result("John Smith")
-    wb = build_workbook([result])
-    partner_sheet = next(wb[name] for name in wb.sheetnames if "John Smith" in name)
-    values = [row[1].value for row in partner_sheet.iter_rows(min_row=2) if row[1].value]
-    assert 45230 in values
+    assert 45230 in _values(build_workbook([_make_result("John Smith")])["John Smith"])
 
 
 def test_warnings_sheet_lists_warnings():
-    result = _make_result(warnings=["low_confidence: box_14"])
-    wb = build_workbook([result])
-    ws = wb["Warnings"]
-    all_values = [cell.value for row in ws.iter_rows() for cell in row if cell.value]
-    assert any("box_14" in str(v) for v in all_values)
+    ws = build_workbook([_make_result(warnings=["low_confidence: box_14"])])["Warnings"]
+    assert table(ws) == [["test.pdf", "John Smith", "Box 14: Self-employment earnings (loss)",
+                          "This was not in its usual place on the form. Check this value against the PDF."]]

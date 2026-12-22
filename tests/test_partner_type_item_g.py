@@ -191,7 +191,7 @@ def test_review_screen_shows_the_item_g_warning_beside_the_field():
     from form_labels import review_notes
 
     row = _result_to_dict(extract_k1(os.path.join(PDF_DIR, "test_k1_partner3.pdf")))
-    out = run_app(preview=[{**row, "file_id": "f1", "problems": [], "notes": review_notes(row)}])
+    out = run_app(preview=[{**row, "file_id": "f1", "problems": [], "notes": review_notes(row["warnings"], row["fields"])}])
     field = out["fields"]["partner_type"]
     assert field["flagged"]
     assert field["values"][0]["value"] == ""

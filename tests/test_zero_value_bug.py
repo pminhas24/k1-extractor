@@ -82,8 +82,6 @@ def test_zero_value_field_exports_as_zero_in_excel_not_dash():
     )
     wb = build_workbook([result])
     partner_sheet = next(wb[name] for name in wb.sheetnames if "John Smith" in name)
-    values = [row[1].value for row in partner_sheet.iter_rows(min_row=2)]
-    assert 0 in values
-    row = next(r for r in partner_sheet.iter_rows(min_row=2, values_only=True)
-               if r[0] == "Capital: Other Increase (Decrease)")
-    assert row[1] == 0
+    row = next(r for r in partner_sheet.iter_rows(values_only=True)
+               if r[1] == "Other increase (decrease)")
+    assert row[2] == 0

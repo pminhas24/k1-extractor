@@ -102,13 +102,12 @@ def test_app_serves_and_exports_all_partners(client):
 
     from openpyxl import load_workbook
 
+    from tests.xl import find
+
     resp = client.get("/export")
     wb = load_workbook(io.BytesIO(resp.data))
-    ws = wb["Analysis"]
-    headers = [c.value for c in ws[1]]
-    name_col = headers.index("Partner Name")
-    box1_col = headers.index("Box 1: Ordinary Business Income (Loss)")
-    rows = {row[name_col]: row[box1_col] for row in ws.iter_rows(min_row=2, values_only=True)}
+    ws = wb["K-1s"]
+    rows = {find(ws, "Item F", column=c).value: find(ws, "Box 1", column=c).value for c in (3, 4, 5)}
     assert rows == {
         "Test Partner Alpha": 11111,
         "Test Partner Bravo": 99999,

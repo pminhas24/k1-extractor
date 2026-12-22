@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import sys
 import shutil
 import uuid
@@ -14,7 +15,9 @@ from werkzeug.utils import secure_filename
 from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
-from excel.workbook_builder import build_workbook
+from excel.workbook_builder import (
+    ALL_FIELDS, LAYOUTS, Choice, build_workbook, build_zip, field_counts, workbook_bytes
+)
 from form_labels import GROUPS, field_options, problem_text, review_notes
 
 # A PyInstaller onefile exe extracts bundled data (templates/, static/) into a
@@ -140,7 +143,9 @@ def upload():
         safe_name = secure_filename(f.filename) or "upload.pdf"
         path = os.path.join(tmp_dir, safe_name)
         f.save(path)
-        data["uploads"][fid] = {"path": path, "name": safe_name}
+        # The name the user knows the file by: safe_name can differ from it.
+        label = re.split(r"[\\/]", f.filename or "")[-1] or safe_name
+        data["uploads"][fid] = {"path": path, "name": safe_name, "label": label}
         data["status"][fid] = "pending"
         file_ids.append(fid)
     return jsonify({"file_ids": file_ids})
@@ -180,7 +185,7 @@ def extract():
             except Exception as exc:
                 data["status"][fid] = "error"
                 data["results"][fid] = {
-                    "source_file": upload_info["name"],
+                    "source_file": upload_info["path"],
                     "partner_name": "", "partner_ein": "",
                     "partnership_name": "", "partnership_ein": "",
                     "tax_year": "unknown", "vendor": "unknown",
@@ -207,7 +212,7 @@ def preview():
             **result,
             "file_id": fid,
             # The same warnings and errors in plain English, tied to their field.
-            "notes": review_notes(result),
+            "notes": review_notes(result["warnings"], result["fields"]),
             "problems": [problem_text(e) for e in result["errors"]],
         }
         for fid, result in data["results"].items()
@@ -279,22 +284,41 @@ def edit():
     return jsonify({"ok": True})
 
 
+def _export_request() -> tuple:
+    """(results, layout, choice, names) for an export URL. ValueError if it makes no sense."""
+    data = _get_session()
+    layout = request.args.get("layout", "sheet")
+    show = request.args.get("show", "filled")
+    picked = frozenset(filter(None, request.args.get("fields", "").split(",")))
+    if layout not in LAYOUTS or show not in ("filled", "all", "choose") or not picked <= set(ALL_FIELDS):
+        raise ValueError("unknown export choice")
+    names = {u["path"]: u.get("label", u["name"]) for u in data["uploads"].values()}
+    return [_dict_to_result(d) for d in data["results"].values()], layout, Choice(show, picked), names
+
+
+@app.route("/export/counts")
+def export_counts():
+    """What the export would show and hide, for the Export screen."""
+    try:
+        results, layout, choice, _ = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(field_counts(results, layout, choice))
+
+
 @app.route("/export")
 def export():
-    data = _get_session()
-    results = [_dict_to_result(d) for d in data["results"].values()]
-    wb = build_workbook(results)
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-
-    return send_file(
-        buf,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        as_attachment=True,
-        download_name="k1_export.xlsx",
-    )
+    try:
+        results, layout, choice, names = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if layout == "files":
+        content, name, mimetype = build_zip(results, choice, names), "k1_export.zip", "application/zip"
+    else:
+        content = workbook_bytes(build_workbook(results, layout, choice, names))
+        name = "k1_export.xlsx"
+        mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return send_file(io.BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=name, max_age=0)
 
 
 def _find_free_port(preferred: int = 5000) -> int:
