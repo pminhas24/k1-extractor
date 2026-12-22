@@ -295,6 +295,22 @@ def test_names_never_hold_the_k1s_own_number_even_shaped_like_a_zip_code(written
     assert "Ann" in books["K1.xlsx"].sheetnames
 
 
+@pytest.mark.parametrize("written", ["000-99-8888", "00099-8888", "0009-98888", "0 0 0 9 9 8 8 8 8"])
+@pytest.mark.parametrize("key", ["partner_ein", "partnership_ein"])
+def test_a_file_never_holds_a_number_from_another_pdf(key, written):
+    other = {"partner_ein": "000-99-8888", "partnership_ein": "00-0998888"}[key]
+    a = _k1(1, partner_name=f"Ann {written}", partnership_name=f"LLC {written}",
+            warnings=[f"form_fields: found {written} typed."])
+    b = _k1(2, **{key: other})
+    names = {a.source_file: f"K1 {written}.pdf", b.source_file: "B.pdf"}
+    for choice in (_choose(key), Choice("all")):
+        books = _open_zip(build_zip([a, b], choice, names))
+        assert list(books) == ["K1.xlsx", "B.xlsx"]
+        assert books["K1.xlsx"].sheetnames == ["Ann", "Warnings"]
+    text = _everything_in(build_zip([a, b], _choose(key), names))
+    assert written not in text and other not in text
+
+
 def test_a_left_out_number_keeps_its_warning_without_the_number():
     wb = reopen([_id_everywhere()], choice=_choose("partner_ein"))
     row = next(r for r in table(wb["Warnings"]) if r[2].startswith("Item E"))

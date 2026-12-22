@@ -525,13 +525,15 @@ def _file_label(result, names: dict) -> str:
 # ------------------------------------------------------------------------ workbooks
 
 def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(), names: dict = None,
-                   overview: bool = True) -> Workbook:
+                   overview: bool = True, batch: list = None) -> Workbook:
     """One workbook: layout "sheet" (K-1s side by side) or "tabs" (one tab for each).
 
-    names: the name to show for each source_file."""
+    names: the name to show for each source_file.
+    batch: every K-1 being exported, when this is one file of several. Its ID numbers
+    are kept out of this file too."""
     names = names or {}
-    redact = _Redactor(results, choice.left_out)
-    no_ids = _Redactor(results, ID_FIELDS)      # for tab names, always
+    redact = _Redactor(batch or results, choice.left_out)
+    no_ids = _Redactor(batch or results, ID_FIELDS)      # for tab names, always
     k1s, _ = _split(results)
     wb = Workbook()
     wb.remove(wb.active)
@@ -579,7 +581,7 @@ def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> b
             stem = _without_ids(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)) or "K-1"
             if _RESERVED_FILE_RE.fullmatch(stem):
                 stem = f"K-1 {stem}"
-            wb = build_workbook(group, "tabs", choice, names, overview=len(group) > 1)
+            wb = build_workbook(group, "tabs", choice, names, overview=len(group) > 1, batch=results)
             archive.writestr(f"{_unique(stem, used, 100)}.xlsx", workbook_bytes(wb))
     return buffer.getvalue()
 
