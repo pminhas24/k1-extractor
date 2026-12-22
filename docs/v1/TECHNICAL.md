@@ -326,7 +326,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Hidden rows** have `hidden` and `outlineLevel = 1`, and the row after each group has `collapsed`. `sheet_format.outlineLevelRow = 1` makes Excel draw the 1 and 2 buttons. A section heading is hidden with its last field and counts in the note at the top.
 
-**Left-out ID numbers:** with `choose`, an unticked `partner_ein` or `partnership_ein` gets no row or column, not even a hidden one. `_Redactor` also replaces those numbers, and anything shaped like an SSN or EIN, in all other text in the file. Their warnings stay, without the number.
+**Left-out ID numbers:** with `choose`, an unticked `partner_ein` or `partnership_ein` gets no row or column, not even a hidden one. `_Redactor` also replaces those numbers, and anything shaped like an SSN or EIN, in all other text in the file. For a masked number (`XXX-XX-1234`) only the whole masked text is replaced, so an amount of 1,234 is never touched. Their warnings stay, without the number.
 
 **Values:** `_amount()` turns text that is clearly one amount into a number with the format `#,##0;(#,##0)`, with cents when printed. `capital_withdrawals` is always written negative. Each letter code has its own row. `form_labels.TEXT_FIELDS` stay text. All text goes through `_Sheet.write()`, which stores `=...` as text and removes control characters.
 

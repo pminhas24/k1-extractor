@@ -62,7 +62,10 @@ _AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2
 
 def _amount(text: str):
     """The number in the text, or None when it isn't clearly one amount."""
-    match = _AMOUNT_RE.fullmatch(text.strip())
+    text = re.sub(r"(?<=[($-])\s+|\s+(?=[)-])", "", text.strip())     # "( 500 )", "- 500"
+    if re.fullmatch(r"\$?[\d,.]+-", text):
+        text = "-" + text[:-1]      # "500-", as some accounting software prints it
+    match = _AMOUNT_RE.fullmatch(text)
     if not match:
         return None
     opening, minus, digits, cents, closing = match.groups()
@@ -73,7 +76,11 @@ def _amount(text: str):
     return -number if opening or minus else number
 
 
-_ID_RE = re.compile(r"(?<!\d)(?:\d{3}[-_. ]?\d{2}[-_. ]?\d{4}|\d{2}[-_. ]?\d{7})(?!\d)")
+# What can stand between the digits of an ID number: spaces, any kind of dash, . _ /
+_GAP = r"[\s\-\u2010-\u2015\u2212_./]{0,3}"
+_ID_RE = re.compile(
+    rf"(?<!\d)(?:\d{{3}}{_GAP}\d{{2}}{_GAP}\d{{4}}|\d{{2}}{_GAP}\d{{7}})(?!\d)"
+    rf"|(?<!\w)[Xx*#](?:{_GAP}[Xx*#]){{4,}}{_GAP}\d{{4}}(?!\d)")      # masked: XXX-XX-1234
 
 
 class _Redactor:
@@ -86,14 +93,18 @@ class _Redactor:
         patterns = []
         for number in numbers:
             digits = re.sub(r"\D", "", number)
-            if len(digits) >= 4:
-                patterns += [re.escape(number), r"[-_. ]?".join(digits)]
+            if len(digits) == 9:
+                patterns.append(_GAP.join(digits))
+            elif digits != number and len(digits) >= 4:
+                # Masked (XXX-XX-1234): only the whole text. The four digits on
+                # their own could be a real amount.
+                patterns.append(re.escape(number))
         self.known = re.compile(
             "|".join(rf"(?<!\d){p}(?!\d)" for p in sorted(patterns, key=len, reverse=True))) if patterns else None
 
     def is_known(self, text: str) -> bool:
         """A left-out number sitting in an amount box is text to remove, not an amount."""
-        return bool(self.known and self.known.fullmatch(text.strip()))
+        return bool(self.known and "." not in text and self.known.fullmatch(text.strip()))
 
     def __call__(self, text: str) -> str:
         if not self.active:
@@ -101,6 +112,10 @@ class _Redactor:
         if self.known:
             text = self.known.sub("[left out]", text)
         return _ID_RE.sub("[left out]", text)
+
+    def name(self, text: str) -> str:
+        """The same for a tab or file name, where the number just goes."""
+        return self(text).replace("[left out]", "")
 
 
 def _without_ids(text: str) -> str:
@@ -487,7 +502,7 @@ def _write_warnings(sheet: _Sheet, results: list, choice: Choice, names: dict):
     sheet.line("What to check", 16, bold=True)
     rows = []
     for r in results:
-        who = [_file_label(r, names), r.partner_name or ("" if r.errors else "Partner name missing")]
+        who = [_file_label(r, names), r.partner_name or ("Not read" if r.errors else "Partner name missing")]
         for note in review_notes(r.warnings, r.fields):
             key = note["field"]
             message = note["message"]
@@ -535,7 +550,7 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
         tabs = {}
         for k1 in k1s:
             fallback = re.sub(r"\.pdf$", "", _file_label(k1.result, names), flags=re.I)
-            name = sanitize_sheet_name(k1.result.partner_name) or fallback
+            name = sanitize_sheet_name(redact.name(k1.result.partner_name)) or redact.name(fallback)
             sheet = _new_sheet(wb, name, used, redact, [12, 36, 28, 18])
             tabs[id(k1.result)] = sheet.ws.title
             _write_k1(sheet, k1, choice, names)
@@ -558,6 +573,7 @@ def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> b
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for group in by_file.values():
             stem = re.sub(r"\.pdf$", "", _file_label(group[0], names), flags=re.I)
+            stem = _Redactor(group, choice.left_out).name(stem)
             stem = _without_ids(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)) or "K-1"
             if _RESERVED_FILE_RE.fullmatch(stem):
                 stem = f"K-1 {stem}"

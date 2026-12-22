@@ -41,13 +41,14 @@ def test_letter_codes_have_their_own_row_with_a_number():
 
 
 @pytest.mark.parametrize("text, number", [
-    ("7,500", -7500), ("(7,500)", -7500), ("-7,500", -7500), ("$7,500.25", -7500.25), ("0", 0)])
+    ("7,500", -7500), ("(7,500)", -7500), ("-7,500", -7500), ("$7,500.25", -7500.25), ("0", 0),
+    ("- 7,500", -7500), ("( 7,500 )", -7500), ("7,500-", -7500)])
 def test_withdrawals_are_always_negative(text, number):
     for ws in _export({"capital_withdrawals": FieldValue(text, "high"), "capital_ending": FieldValue(text, "high")}):
         cell = find(ws, "Item L", nth=4)
         assert (cell.value, cell.data_type) == (number, "n")
         assert cell.number_format.endswith(")")
-        assert find(ws, "Item L", nth=5).value == (-number if text[0] not in "(-" else number)   # only withdrawals
+        assert find(ws, "Item L", nth=5).value == (-number if text[0] not in "(-" and text[-1] != "-" else number)   # only withdrawals
 
 
 def test_identifiers_and_tax_year_stay_text():

@@ -83,7 +83,7 @@ def test_an_unreadable_pdf_is_never_dropped_silently():
     bad = _k1(2, partner_name="", partnership_name="", partner_ein="", fields={}, errors=["No K-1 pages found in PDF"])
     for wb in (reopen([_k1(1), bad], "sheet"), reopen([_k1(1), bad], "tabs"), _open_zip(build_zip([_k1(1), bad]))["k1-2.xlsx"]):
         (row,) = table(wb["Warnings"])
-        assert (row[0], row[2]) == ("k1-2.pdf", "Whole PDF")
+        assert row[:3] == ["k1-2.pdf", "Not read", "Whole PDF"]
         assert row[3].startswith("No K-1 was found in this PDF.")
     assert ["Could not be read", "Check"] == [table(reopen([_k1(1), bad])["Overview"], "Partner")[1][i] for i in (0, 5)]
 
@@ -225,6 +225,38 @@ def test_an_id_number_without_dashes_in_an_amount_box_is_removed_too():
     assert find(ws, "Box 2").value == 123456789      # a real amount stays
 
 
+@pytest.mark.parametrize("key", ["partner_ein", "partnership_ein"])
+@pytest.mark.parametrize("masked, amounts", [
+    ("XXX-XX-1234", {"box_1": ("1234", 1234), "box_2": ("12.34", 12.34), "box_3": ("1,234", 1234)}),
+    ("***-**-6789", {"box_1": ("6789", 6789), "box_5": ("67.89", 67.89)}),
+    ("6789", {"box_1": ("6789", 6789)})])
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+def test_leaving_out_a_masked_number_never_touches_amounts(layout, masked, amounts, key):
+    k1 = _k1(partner_name=f"Test Partner {masked}", **{key: masked}, fields={
+        **{box: FieldValue(text, "high") for box, (text, _) in amounts.items()},
+        "box_20": [MultiCodeField("Z", masked[-4:], "high")]})
+    data = _save(layout, _choose(key), [k1, _k1(2)])
+    if masked[0] in "X*":
+        assert masked not in _everything_in(data)
+    wb = next(iter(_open_zip(data).values())) if layout == "files" else load_workbook(io.BytesIO(data))
+    ws = next(s for s in wb if s.title not in ("Overview", "Warnings"))
+    for box, (_, number) in amounts.items():
+        assert find(ws, f"Box {box[4:]}").value == number
+    assert find(ws, "Box 20 Z").value == int(masked[-4:])
+
+
+@pytest.mark.parametrize("written", [
+    "000 - 12 - 3456", "000\u201312\u20133456", "000\u00a012\u00a03456", "000  12  3456", "000/12/3456", "000123456"])
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+def test_a_left_out_number_is_found_however_it_is_written(layout, written):
+    k1 = _k1(partner_ein=SSN, partner_name=f"Test {written}", partnership_name=f"LLC {written}",
+             warnings=[f"form_fields: found {written} typed."])
+    names = {k1.source_file: f"K1 {written.replace('/', '-')}.pdf"}
+    data = (build_zip([k1], _choose("partner_ein"), names) if layout == "files"
+            else workbook_bytes(build_workbook([k1], layout, _choose("partner_ein"), names)))
+    assert "3456" not in _everything_in(data)
+
+
 def test_a_left_out_number_keeps_its_warning_without_the_number():
     wb = reopen([_id_everywhere()], choice=_choose("partner_ein"))
     row = next(r for r in table(wb["Warnings"]) if r[2].startswith("Item E"))
@@ -236,10 +268,10 @@ def test_a_left_out_number_keeps_its_warning_without_the_number():
 # --------------------------------------------------------------- file and tab names
 
 def test_file_and_tab_names_never_hold_an_id_number():
-    names = ["K1 000-12-3456.pdf", "000123456.pdf", "K1_000_12_3456_Smith.pdf"]
-    k1s = [_k1(i, source_file=f"/tmp/{i}/x.pdf", partner_name=f"000-12-3456 Partner {i}") for i in range(3)]
+    names = ["K1 000-12-3456.pdf", "000123456.pdf", "K1_000_12_3456_Smith.pdf", "K1 XXX-XX-3456 b.pdf", "Fund XX 2024.pdf"]
+    k1s = [_k1(i, source_file=f"/tmp/{i}/x.pdf", partner_name=f"000-12-3456 Partner {i}") for i in range(5)]
     books = _open_zip(build_zip(k1s, names={k.source_file: n for k, n in zip(k1s, names)}))
-    assert list(books) == ["K1.xlsx", "K-1.xlsx", "K1__Smith.xlsx"]
+    assert list(books) == ["K1.xlsx", "K-1.xlsx", "K1__Smith.xlsx", "K1 b.xlsx", "Fund XX 2024.xlsx"]
     for wb in books.values():
         assert not any("3456" in n for n in wb.sheetnames)
 
