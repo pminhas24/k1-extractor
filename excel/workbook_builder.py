@@ -79,7 +79,8 @@ def _amount(text: str):
 # What can stand between the digits of an ID number: spaces, any kind of dash, . _ /
 _GAP = r"[\s\-\u2010-\u2015\u2212_./]{0,3}"
 _ID_RE = re.compile(
-    rf"(?<!\d)(?:\d{{3}}{_GAP}\d{{2}}{_GAP}\d{{4}}|\d{{2}}{_GAP}\d{{7}})(?!\d)"
+    rf"(?<!\d)(?!\d{{5}}\s*[-\u2010-\u2015]\s*\d{{4}}(?!\d))"      # a ZIP+4 code is not an ID
+    rf"(?:\d{{3}}{_GAP}\d{{2}}{_GAP}\d{{4}}|\d{{2}}{_GAP}\d{{7}})(?!\d)"
     rf"|(?<!\w)[Xx*#](?:{_GAP}[Xx*#]){{4,}}{_GAP}\d{{4}}(?!\d)")      # masked: XXX-XX-1234
 
 
@@ -93,7 +94,7 @@ class _Redactor:
         patterns = []
         for number in numbers:
             digits = re.sub(r"\D", "", number)
-            if len(digits) == 9:
+            if len(digits) >= 8:       # 9, or a digit too few or too many typed by hand
                 patterns.append(_GAP.join(digits))
             elif digits != number and len(digits) >= 4:
                 # Masked (XXX-XX-1234): only the whole text. The four digits on

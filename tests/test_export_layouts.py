@@ -257,6 +257,35 @@ def test_a_left_out_number_is_found_however_it_is_written(layout, written):
     assert "3456" not in _everything_in(data)
 
 
+@pytest.mark.parametrize("zip_code", ["02139-4307", "02139 - 4307"])
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+@pytest.mark.parametrize("picked", ["ticked", "unticked"])
+def test_a_zip_code_is_not_taken_for_an_id_number(picked, layout, zip_code):
+    k1 = _k1(partner_ein=SSN, partner_name=f"Test {zip_code}",
+             warnings=[f"form_fields: found Boston {zip_code} typed."])
+    names = {k1.source_file: f"Fund {zip_code}.pdf"}
+    choice = _choose("partner_ein") if picked == "unticked" else Choice("all")
+    data = (build_zip([k1], choice, names) if layout == "files"
+            else workbook_bytes(build_workbook([k1], layout, choice, names)))
+    text = _everything_in(data)
+    assert f"Test {zip_code}" in text and f"Boston {zip_code}" in text
+    assert f"Fund {zip_code}.pdf" in text
+    if layout == "files":
+        assert list(_open_zip(data)) == [f"Fund {zip_code}.xlsx"]
+    assert (SSN in text) == (picked == "ticked")
+
+
+@pytest.mark.parametrize("typed", ["00012345", "0001234567"])
+@pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
+def test_a_left_out_number_with_a_digit_too_few_or_many_is_removed(layout, typed):
+    k1 = _k1(partner_ein=typed, partner_name=f"Test {typed}", partnership_name=f"LLC {typed}",
+             warnings=[f"form_fields: found {typed} typed."])
+    names = {k1.source_file: f"K1 {typed}.pdf"}
+    data = (build_zip([k1], _choose("partner_ein"), names) if layout == "files"
+            else workbook_bytes(build_workbook([k1], layout, _choose("partner_ein"), names)))
+    assert typed not in _everything_in(data)
+
+
 def test_a_left_out_number_keeps_its_warning_without_the_number():
     wb = reopen([_id_everywhere()], choice=_choose("partner_ein"))
     row = next(r for r in table(wb["Warnings"]) if r[2].startswith("Item E"))
