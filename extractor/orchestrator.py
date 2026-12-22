@@ -7,11 +7,12 @@ from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
+from extractor.identity import find_tin, item_area_bottom, looks_like_address
 from extractor.field_extractor import (
     find_field_label,
     read_item_g,
     find_value_right,
-    find_value_below,
+    text_lines_below,
     find_form_value_under,
     form_line_amount,
     in_column,
@@ -21,6 +22,9 @@ from extractor.field_extractor import (
     place_amounts,
     box_number_tokens,
     beginning_column_words,
+    doubtful_small_numbers,
+    drop_page_numbers,
+    not_amount_numbers,
     unclaimed_form_amounts,
     MARK_TEXTS,
 )
@@ -124,14 +128,15 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     found_labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     # Where the next column starts to the right of each label (Part III has two).
     right_limits = column_right_limits(printed_words, found_labels)
-    box_numbers = box_number_tokens(printed_words)
-    structural_ids = all_label_word_ids | {id(w) for w in box_numbers}
+    box_numbers = box_number_tokens(printed_words, found_labels)
+    structural_ids = all_label_word_ids | {
+        id(w) for w in not_amount_numbers(printed_words, box_numbers)}
     # Every amount word goes to exactly one label: same line to its left, else the
     # nearest label just above it, within its own column. Labels' own words
     # ("179", "1250") and check marks are never amounts.
     mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS}
     placed = place_amounts(all_words, found_labels,
-                           exclude_word_ids=all_label_word_ids | mark_ids,
+                           exclude_word_ids=structural_ids | mark_ids,
                            limits=right_limits)
 
     claimed_ids = set()     # words some box has read or flagged
@@ -172,7 +177,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and bb.get("doctop", bb["top"]) > label_doctop
             ] + [
                 w.get("doctop", w["top"]) - 1 for w in box_numbers
-                if col_left <= w["x0"] < col_right
+                if col_left <= w["x0"] < label_bbox["x0"]
                 and w.get("doctop", w["top"]) > label_doctop + 3
             ]
             section_end = min(later) if later else float("inf")
@@ -182,6 +187,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and in_column(w, col_left, col_right)
                 and id(w) not in structural_ids
             ]
+            if section_end == float("inf"):
+                section_words = drop_page_numbers(section_words, label_bbox, printed_words)
             claimed_ids.update(id(w) for w in section_words)
             codes, orphans = extract_multi_code_section(section_words)
             fields[field_key] = [
@@ -205,11 +212,24 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
         if field_key not in _NON_AMOUNT_FIELDS:
             # Amount field: use the amount words placed under this label.
             claimed_ids.update(id(w) for w in placed.get(field_key, []))
-            values, unread = _placed_amounts(placed.get(field_key, []))
+            box_words = placed.get(field_key, [])
+            doubtful = doubtful_small_numbers(
+                box_words, printed_words, label_bbox, right_limits[field_key],
+                own_number=field_key.removeprefix("box_"), label_ids=structural_ids)
+            if doubtful and len(doubtful) == len(box_words):
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found {', '.join(w['text'] for w in doubtful)}, which could "
+                    f"be an amount, a box number or a statement number. Check the PDF "
+                    f"and enter it by hand."
+                )
+                continue
+            # Next to a clear amount, a doubtful number is the box number.
+            box_words = [w for w in box_words if w not in doubtful]
+            values, unread = _placed_amounts(box_words)
             beginning = []
             if field_key.startswith("liability_"):
-                beginning = beginning_column_words(
-                    printed_words, label_bbox, placed.get(field_key, []))
+                beginning = beginning_column_words(printed_words, label_bbox, box_words)
             if beginning:
                 # The export holds one amount per liability, so a beginning
                 # balance must never be passed off as the ending one.
@@ -251,8 +271,35 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 right_limit=right_limits[field_key],
             ) or find_form_value_under(all_words, label_bbox)
         else:
-            raw_value = find_value_below(all_words, label_bbox)
-
+            # Items B, E and F: only text inside the item's own area counts.
+            right_limit = right_limits[field_key]
+            value_labels = [bb for k, bb in found_labels.items()
+                            if k.startswith(("box_", "capital_", "liability_"))]
+            lines = text_lines_below(
+                all_words, label_bbox, right_limit,
+                item_area_bottom(printed_words, label_bbox, value_labels, right_limit),
+                form_ids=structural_ids)
+            texts = [text for text, _ in lines]
+            raw_value, cut_off = lines[0] if lines else ("", False)
+            problem = ""
+            if field_key == "partner_ein":
+                raw_value, cut_off = next(filter(None, map(find_tin, texts)), ""), False
+                if texts and not raw_value:
+                    problem = "is not an SSN or EIN"
+            elif raw_value and looks_like_address(raw_value, texts[1] if texts[1:] else ""):
+                problem = "looks like an address, not a name"
+            if problem:
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(f"{field_key}: found \"{texts[0]}\", which {problem}. "
+                                f"Check the PDF and enter it by hand.")
+                continue
+            if cut_off:
+                fields[field_key] = FieldValue(value=raw_value, confidence="low")
+                warnings.append(
+                    f"{field_key}: the text runs into Part III and was cut off there. "
+                    f"Check the PDF and complete it by hand."
+                )
+                continue
         if not raw_value:
             fields[field_key] = FieldValue(value="", confidence="not_found")
             continue

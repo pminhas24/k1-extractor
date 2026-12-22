@@ -1,7 +1,11 @@
 import re
 
+from extractor.field_map import FIELD_MAP
+
 _V_TOLERANCE = 12.0   # points — max vertical offset for same-line check
 _H_TOLERANCE = 15.0   # points — horizontal alignment tolerance for "below" search
+_MAX_WORD_GAP = 30.0  # points — a wider gap on a line separates two columns of text
+_WORD_SPACE = 8.0     # points — words this close belong to the same run of text
 _MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")
 
 # IRS K-1 PDFs use Unicode curly apostrophes; normalise to ASCII before matching.
@@ -164,25 +168,55 @@ def find_form_value_under(words: list, label_bbox: dict) -> str:
     return " ".join(w["text"] for w in under if w["form_line"] == first["form_line"])
 
 
-def find_value_below(words: list, label_bbox: dict) -> str:
-    """Return all words on the first line directly below label_bbox (horizontally aligned)."""
-    candidates = [
-        w for w in words
-        if w["top"] > label_bbox["bottom"]
-        and w["x0"] >= label_bbox["x0"] - _H_TOLERANCE
-        and w["x1"] <= label_bbox["x1"] + _H_TOLERANCE
-    ]
-    if not candidates:
-        return ""
-    nearest = min(candidates, key=lambda w: w["top"])
-    if "form_line" in nearest:
-        # A typed form-field line belongs together, however far right it runs.
-        candidates = [w for w in words if w.get("form_line") == nearest["form_line"]]
-    same_line = sorted(
-        [w for w in candidates if abs(w["top"] - nearest["top"]) < 3],
-        key=lambda w: w["x0"],
+def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf"),
+                     bottom_limit: float = float("inf"), form_ids=frozenset()) -> list:
+    """The printed or typed lines below a label, top to bottom, as (text, cut_off).
+
+    A line starts near the label's left edge and runs to its end, however wide
+    the label is, but stops at right_limit (where Part III starts) and at any gap
+    too wide to be a space between words. cut_off is True when the text itself
+    runs on past right_limit. Text whose middle is below bottom_limit (doctop of
+    the next item) belongs to that item and is left out. form_ids: id(word) of
+    the form's own labels and box numbers, which never continue a line."""
+    label_bottom = _mid(label_bbox) + (label_bbox["bottom"] - label_bbox["top"]) / 2
+    below = sorted(
+        (w for w in words if w.get("doctop", w["top"]) > label_bottom
+         and _mid(w) < bottom_limit
+         and w["x0"] >= label_bbox["x0"] - _H_TOLERANCE),
+        key=lambda w: w.get("doctop", w["top"]),
     )
-    return " ".join(w["text"] for w in same_line)
+    rows = []
+    for w in below:
+        if rows and w.get("doctop", w["top"]) - rows[-1][0].get("doctop", rows[-1][0]["top"]) < 3:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+
+    lines = []
+    for row in rows:
+        row.sort(key=lambda w: w["x0"])
+        kept, cut_off = [], False
+        for w in row:
+            # One typed form-field line stays whole, however wide its spaces are.
+            same_field = kept and "form_line" in w and w["form_line"] == kept[-1].get("form_line")
+            if kept and not same_field and w["x0"] - kept[-1]["x1"] > _MAX_WORD_GAP:
+                break
+            if not in_column(w, 0, right_limit):
+                if id(w) in form_ids:
+                    continue
+                cut_off = bool(kept) and (
+                    w["x0"] < right_limit or w["x0"] - kept[-1]["x1"] <= _WORD_SPACE)
+                break
+            kept.append(w)
+        if kept:
+            lines.append((" ".join(w["text"] for w in kept), cut_off))
+    return lines
+
+
+def find_value_below(words: list, label_bbox: dict) -> str:
+    """The first line of text below label_bbox, or ""."""
+    lines = text_lines_below(words, label_bbox)
+    return lines[0][0] if lines else ""
 
 
 def _words_to_lines(words: list) -> list:
@@ -395,11 +429,14 @@ _BOX_NUMBER_TOKEN_RE = re.compile(r"^(?:[1-9]|1[0-9]|2[0-3])[a-c]?$", re.IGNOREC
 
 _SAME_LINE_TOLERANCE = 4.0   # value centre within this of the label centre = same line
 _BELOW_MAX = 20.0            # value box centre at most this far below its label centre
+_BOX_NUMBER_GAP = 25.0       # box number to its label; boxes 22-23 have a checkbox between
+_FOOTER_HEIGHT = 30.0        # a page number is at most this far above the last printed row
+_CODE_LINE_MAX_GAP = 30.0    # lines of a multi-code box are at most this far apart
 
 
 def is_amount_word(text: str) -> bool:
     text = text.strip()
-    if not AMOUNT_RE.match(text) or _BOX_NUMBER_TOKEN_RE.match(text):
+    if not AMOUNT_RE.match(text):
         return False
     return text.startswith("(") == text.endswith(")")
 
@@ -416,17 +453,109 @@ def form_line_amount(texts: list) -> str:
     return text if ok else ""
 
 
+def _doctop(obj: dict) -> float:
+    return obj.get("doctop", obj["top"])
+
+
 def _mid(obj: dict) -> float:
     return obj.get("doctop", obj["top"]) + (obj["bottom"] - obj["top"]) / 2
 
 
-def box_number_tokens(words: list) -> list:
-    """Box-number words ("14", "9a") printed just left of a label on their line."""
+def _is_small_number(text: str) -> bool:
+    """A bare 1-23: a dollar amount or a box number, depending on where it is."""
+    return bool(_BOX_NUMBER_TOKEN_RE.match(text)) and text.isdigit()
+
+
+def _has_letter(text: str) -> bool:
+    return any(c.isalpha() for c in text)
+
+
+def _column_starts(words: list, label_bboxes: dict) -> list:
+    """x where each numbered box starts: its printed number, else its label."""
+    starts = []
+    for key, bb in label_bboxes.items():
+        if bb is not None and key.startswith("box_"):
+            starts.append((_box_number_before(words, bb) or bb)["x0"])
+    return starts
+
+
+def box_number_tokens(words: list, label_bboxes: dict) -> list:
+    """Numbers that belong to the text right after them: a box number before its
+    label ("14 Self-employment"), or a percentage ("20 %").
+
+    A number in one column followed by a code in the next is not one of these:
+    Box 1's "12" can sit just left of Box 14's code "A"."""
+    starts = _column_starts(words, label_bboxes)
+
+    def belongs_to(v, w):
+        return (0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(_doctop(v) - _doctop(w)) < 3
+                and (_has_letter(v["text"]) or v["text"] == "%")
+                and not any(w["x1"] <= x <= v["x1"] for x in starts))
+
     return [
         w for w in words
         if _BOX_NUMBER_TOKEN_RE.match(w["text"])
-        and any(0 < v["x0"] - w["x1"] <= 20 and abs(v["top"] - w["top"]) < 3
-                for v in words if v is not w)
+        and any(belongs_to(v, w) for v in words if v is not w)
+    ]
+
+
+# First label word after each box number. Boxes 21-23 have no field in this app.
+_BOX_LABEL_STARTS = {
+    **{key.removeprefix("box_"): field_def["label"].split()[0].lower()
+       for key, field_def in FIELD_MAP.items() if key.startswith("box_")},
+    "21": "foreign", "22": "more", "23": "more",
+}
+
+
+def not_amount_numbers(words: list, box_numbers: list) -> list:
+    """Those box_number_tokens that certainly aren't amounts: a box number before
+    that box's own label, or a percentage. In "5 STMT" the 5 is not one."""
+    return [
+        w for w in box_numbers
+        if any(0 < v["x0"] - w["x1"] <= _BOX_NUMBER_GAP and abs(_doctop(v) - _doctop(w)) < 3
+               and v["text"].lower() in ("%", _BOX_LABEL_STARTS.get(w["text"].lower()))
+               for v in words)
+    ]
+
+
+def _is_page_number(word: dict, printed_words: list) -> bool:
+    """A bare number alone on the lowest printed row of its page."""
+    page_start = _doctop(word) - word["top"]
+    return _is_small_number(word["text"]) and not any(
+        w is not word and abs(_doctop(w) - w["top"] - page_start) < 1
+        and w["top"] > word["top"] - 3
+        for w in printed_words)
+
+
+def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: dict,
+                           right_limit: float, own_number: str, label_ids) -> list:
+    """Those of a box's placed words that may be a box number after all.
+
+    A bare 1-23 is doubtful when:
+    - text follows it further along the same line;
+    - text that isn't a label comes right before it ("See Statement 3");
+    - it equals the box's own number and the form doesn't print that number in
+      its usual place left of the label;
+    - it may be the page number.
+    label_ids: id(word) of the form's own labels and box numbers."""
+    own_number_seen = _box_number_before(printed_words, label_bbox) is not None
+
+    def follows_text(w):
+        return any(label_bbox["x0"] - 15 <= v["x0"]
+                   and 0 <= w["x0"] - v["x1"] <= _MAX_WORD_GAP
+                   and abs(_doctop(v) - _doctop(w)) < 3 and _has_letter(v["text"])
+                   and id(v) not in label_ids
+                   for v in printed_words)
+
+    return [
+        w for w in amount_words
+        if "form_field" not in w and _is_small_number(w["text"]) and (
+            (w["text"] == own_number and not own_number_seen)
+            or _is_page_number(w, printed_words)
+            or follows_text(w)
+            or any(v["x0"] > w["x1"] and v["x1"] <= right_limit + 1
+                   and abs(_doctop(v) - _doctop(w)) < 3 and _has_letter(v["text"])
+                   for v in printed_words))
     ]
 
 
@@ -502,7 +631,8 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     nearest label above it within _BELOW_MAX, counting only labels whose column
     holds the word. Words that fit no label are left unplaced. Words typed into
     a form field are placed whatever they say, so the caller can flag text that
-    isn't an amount."""
+    isn't an amount. Box numbers must be in exclude_word_ids: a bare 1-23 inside
+    a label's area otherwise counts as an amount."""
     labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     limits = limits if limits is not None else column_right_limits(words, labels)
     owners: dict = {}
@@ -531,6 +661,34 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     return owners
 
 
+def _amounts_without_code(line: str) -> list:
+    """Amounts on a line that has no code. A bare 1-23 counts only at the start of
+    the line, so "Page 1 of 2" is not one but "5 STMT" is."""
+    return [t for i, t in enumerate(line.split())
+            if is_amount_word(t) and not (i and _is_small_number(t) and _has_letter(line))]
+
+
+def drop_page_numbers(section_words: list, label_bbox: dict, printed_words: list) -> list:
+    """Remove bare small numbers that stand alone at the foot of a page, well
+    below the rest of a multi-code section. A section with no box after it runs
+    to the end of the pages, page numbers included."""
+    def at_page_foot(word):
+        page_start = _doctop(word) - word["top"]
+        lowest = max(w["top"] for w in printed_words
+                     if abs(_doctop(w) - w["top"] - page_start) < 1)
+        return word["top"] >= lowest - _FOOTER_HEIGHT
+
+    kept, last = [], _mid(label_bbox)
+    for w in sorted(section_words, key=_mid):
+        alone = not any(v is not w and abs(_mid(v) - _mid(w)) < 4 for v in section_words)
+        if (alone and _is_small_number(w["text"]) and _mid(w) - last > _CODE_LINE_MAX_GAP
+                and at_page_foot(w)):
+            continue
+        kept.append(w)
+        last = _mid(w)
+    return kept
+
+
 def extract_multi_code_section(section_words: list) -> tuple:
     """Like extract_multi_code_pairs, but also returns amounts found on a line
     with no code letter (so they can be flagged instead of silently lost)."""
@@ -540,7 +698,7 @@ def extract_multi_code_section(section_words: list) -> tuple:
         if match:
             pairs.append({"code": match.group(1), "value": match.group(2).strip()})
         else:
-            orphans.extend(t for t in line.split() if is_amount_word(t))
+            orphans.extend(_amounts_without_code(line))
     return pairs, orphans
 
 
@@ -590,7 +748,7 @@ def unread_form_lines(section_words: list) -> list:
         match = _MULTI_CODE_RE.match(line)
         if match and match.end() == len(line):
             continue
-        if not match and any(is_amount_word(t) for t in line.split()):
+        if not match and _amounts_without_code(line):
             continue
         unread.append(line)
     return unread
