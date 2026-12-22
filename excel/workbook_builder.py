@@ -96,9 +96,9 @@ class _Redactor:
             digits = re.sub(r"\D", "", number)
             if len(digits) >= 8:       # 9, or a digit too few or too many typed by hand
                 patterns.append(_GAP.join(digits))
-            elif digits != number and len(digits) >= 4:
-                # Masked (XXX-XX-1234): only the whole text. The four digits on
-                # their own could be a real amount.
+            if digits != number and len(digits) >= 4:
+                # As typed. For a masked number (XXX-XX-1234) that is all: the four
+                # digits on their own could be a real amount.
                 patterns.append(re.escape(number))
         self.known = re.compile(
             "|".join(rf"(?<!\d){p}(?!\d)" for p in sorted(patterns, key=len, reverse=True))) if patterns else None
@@ -531,6 +531,7 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
     names: the name to show for each source_file."""
     names = names or {}
     redact = _Redactor(results, choice.left_out)
+    no_ids = _Redactor(results, ID_FIELDS)      # for tab names, always
     k1s, _ = _split(results)
     wb = Workbook()
     wb.remove(wb.active)
@@ -551,7 +552,7 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
         tabs = {}
         for k1 in k1s:
             fallback = re.sub(r"\.pdf$", "", _file_label(k1.result, names), flags=re.I)
-            name = sanitize_sheet_name(redact.name(k1.result.partner_name)) or redact.name(fallback)
+            name = sanitize_sheet_name(no_ids.name(k1.result.partner_name)) or no_ids.name(fallback)
             sheet = _new_sheet(wb, name, used, redact, [12, 36, 28, 18])
             tabs[id(k1.result)] = sheet.ws.title
             _write_k1(sheet, k1, choice, names)
@@ -574,7 +575,7 @@ def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> b
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for group in by_file.values():
             stem = re.sub(r"\.pdf$", "", _file_label(group[0], names), flags=re.I)
-            stem = _Redactor(group, choice.left_out).name(stem)
+            stem = _Redactor(results, ID_FIELDS).name(stem)
             stem = _without_ids(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)) or "K-1"
             if _RESERVED_FILE_RE.fullmatch(stem):
                 stem = f"K-1 {stem}"

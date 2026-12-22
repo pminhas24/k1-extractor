@@ -275,15 +275,24 @@ def test_a_zip_code_is_not_taken_for_an_id_number(picked, layout, zip_code):
     assert (SSN in text) == (picked == "ticked")
 
 
-@pytest.mark.parametrize("typed", ["00012345", "0001234567"])
+@pytest.mark.parametrize("typed", ["00012345", "0001234567", "0001A5678", "000:12:3456"])
 @pytest.mark.parametrize("layout", ["sheet", "tabs", "files"])
 def test_a_left_out_number_with_a_digit_too_few_or_many_is_removed(layout, typed):
     k1 = _k1(partner_ein=typed, partner_name=f"Test {typed}", partnership_name=f"LLC {typed}",
              warnings=[f"form_fields: found {typed} typed."])
-    names = {k1.source_file: f"K1 {typed}.pdf"}
+    names = {k1.source_file: f"K1 {typed.replace(':', '')}.pdf"}
     data = (build_zip([k1], _choose("partner_ein"), names) if layout == "files"
             else workbook_bytes(build_workbook([k1], layout, _choose("partner_ein"), names)))
     assert typed not in _everything_in(data)
+
+
+@pytest.mark.parametrize("written", ["00012-3456", "0001-23456"])
+def test_names_never_hold_the_k1s_own_number_even_shaped_like_a_zip_code(written):
+    k1 = _k1(partner_ein=SSN, partner_name=f"Ann {written}")
+    names = {k1.source_file: f"K1 {written}.pdf"}
+    books = _open_zip(build_zip([k1], Choice("all"), names))
+    assert list(books) == ["K1.xlsx"]
+    assert "Ann" in books["K1.xlsx"].sheetnames
 
 
 def test_a_left_out_number_keeps_its_warning_without_the_number():
