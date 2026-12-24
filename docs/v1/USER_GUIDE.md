@@ -262,6 +262,8 @@ Please check the values against the PDF before using them. The note at the top o
 
 **Attachments:** the tool reads the K-1 form itself, not the statements that come with it. A warning at the top of the K-1 names those pages, for example "Pages 2 and 3 were treated as attachments". If a box says "STMT", its amount is on one of them: look it up and enter it by hand. If a page might be another K-1 but the tool can't tell, it says that too.
 
+**Amounts the tool couldn't place:** a number printed near the boxes that isn't clearly in one of them gives a warning with the number and where it is. "See Stmt 24" is never read as 24: the box stays blank with a warning. Boxes that are really empty have no warning.
+
 **Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
 **Letter codes:** boxes such as Box 14 and Box 20 have one line for each code. If the PDF prints an amount without its letter, click **"Add a code"** and enter both.

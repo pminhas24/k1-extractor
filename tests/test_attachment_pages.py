@@ -120,8 +120,62 @@ def test_an_unclear_page_starts_no_partner_and_is_named(tmp_path):
 def test_a_pdf_without_any_clear_form_page_says_so(tmp_path):
     [k1] = read(tmp_path, COVER_LETTER, LOOKALIKE)
     assert any("No page" in m and "Schedule K-1 (Form 1065)" in m for m in messages(k1))
-    assert k1.partner_name == "Test Partner Alpha"      # read from the page most like the form
-    assert "Page 1" in " ".join(messages(k1))
+    assert "Page 2" in " ".join(messages(k1))      # the page most like the form
+    assert not any(v.value for fv in k1.fields.values() for v in (fv if isinstance(fv, list) else [fv]))
+
+
+def lines(*texts):
+    return [(36, 30 + 20 * i, t) for i, t in enumerate(texts)]
+
+
+TITLE = "Schedule K-1 (Form 1065) 2024"
+AMOUNTS = ["Ordinary business income (loss) 99,999", "Interest income 77,777", "Section 179 deduction 6,666",
+           "Beginning capital account 1,000", "Ending capital account 2,000"]
+LETTERED = ["A Partnership's employer identification number 00-1111111", "E Partner's SSN or TIN 000-11-2345",
+            "F Name, address, city, state, and ZIP code"]
+
+
+@pytest.mark.parametrize("before", [[], [COVER_LETTER], [[]]], ids=["alone", "cover letter", "blank page"])
+def test_a_statement_without_its_k1_fills_no_box(tmp_path, before):
+    page = lines(TITLE, "Box 20 and other details - Supplemental Statement",
+                 "Partner: Test Partner Alpha 000-11-2345", *AMOUNTS)
+    [k1] = read(tmp_path, *before, page)
+    assert not any(v.value for fv in k1.fields.values() for v in (fv if isinstance(fv, list) else [fv]))
+    assert messages(k1)
+
+
+@pytest.mark.parametrize("heading", ["STMT 1", "Statement-A", "Statement/Footnote", "Schedule of Activities", "Detail",
+                                     "State K-1 Equivalent", "Section 199A Information", "Partner's basis"])
+def test_a_page_with_some_lettered_items_is_no_partner(tmp_path, heading):
+    results = read(tmp_path, ALPHA, lines(TITLE, heading, *LETTERED, *AMOUNTS), BRAVO)
+    assert names(results) == ["Test Partner Alpha", "Test Partner Bravo"]
+    assert "Page 2" in " ".join(pages_message(results[0]))
+
+
+def test_references_to_items_are_not_the_items(tmp_path):
+    page = lines(TITLE, "STMT 3 - Item K1 and L detail", "Item A - Partnership's employer identification number",
+                 "Item B - Partnership's name, address", "Item E - Partner's SSN or TIN 000-11-2345",
+                 "Item F - Name, address, city", "Item J - Partner's share of profit, loss, and capital",
+                 "Item K1 - Partner's share of liabilities", "Ending capital account 55,555")
+    results = read(tmp_path, ALPHA, page, BRAVO)
+    assert names(results) == ["Test Partner Alpha", "Test Partner Bravo"]
+
+
+def test_a_form_8865_k1_is_not_taken_for_a_1065_one(tmp_path):
+    page = lines("Schedule K-1 (Form 8865) 2024 Final K-1", *LETTERED,
+                 "B Partnership's name, address, city, state, and ZIP code",
+                 "See the Instructions for Form 1065", *AMOUNTS)
+    assert names(read(tmp_path, ALPHA, page)) == ["Test Partner Alpha"]
+
+
+def test_pages_are_still_named_when_a_partner_fails(tmp_path, monkeypatch):
+    import extractor.orchestrator as orchestrator
+
+    def fail(*args, **kwargs):
+        raise ValueError("boom")
+    monkeypatch.setattr(orchestrator, "_extract_fields", fail)
+    [k1] = read(tmp_path, ALPHA, STATEMENT)
+    assert k1.errors and "Page 2" in " ".join(k1.warnings)
 
 
 def test_every_page_is_read_or_named(tmp_path):

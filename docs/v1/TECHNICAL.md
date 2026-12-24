@@ -130,14 +130,14 @@ Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call pr
 
 | Result | Evidence |
 |---|---|
-| `FORM` | At least 5 lettered items (A, B, E, F, ...) and 8 numbered boxes; or the title, 3 lettered items and a box, with no attachment word ("Statement", "Supplemental", ...) in the heading |
+| `FORM` | At least 5 lettered items (A, B, E, F, ...) and 8 numbered boxes; or the title, "Final K-1", items A, B, E and F and a box, with no attachment word ("Statement", "STMT", ...) in the heading |
 | `UNCLEAR` | Some of that, but not enough: 3 lettered items, or the title with 2 items or 5 box labels |
 | `OTHER` | Anything else |
 
 **`group_pages()`** puts every page in exactly one `PageGroup`:
 - Only a `FORM` page starts a partner. Pages after it belong to that partner; pages before the first one go to the first partner.
 - An `UNCLEAR` page never starts a partner. A warning names the page.
-- With no `FORM` page at all there is one group. It is built on the first `UNCLEAR` page, with a warning to check every value. Without one of those either, nothing is read and the warning says so.
+- With no `FORM` page at all there is one group. Nothing is read, and the warning names the `UNCLEAR` page that comes closest, if any.
 
 **Values come from the form page only.** Attachments repeat the form's labels with other amounts, and Box 20's section has no box after it to stop at. The other pages are named in a `pages:` warning, so no page disappears without a word.
 
@@ -363,7 +363,9 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Attachments are not read.** Amounts that are only on a statement or continuation page (Box 20 details, for example) are not in the export. A warning names those pages.
 
-**Whole-dollar amounts from 1 to 23** with no comma can't be told apart from box numbers, so they are not read as amounts.
+**Whole-dollar amounts from 1 to 23** look like box numbers. They are read when their place makes it clear, and otherwise left blank with a warning.
+
+**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. Box 21 and Item N have no field in this app, so their amounts always give a warning.
 
 **Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on the K-1's form page. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
 

@@ -9,7 +9,7 @@ partner, and the reader is told to look at it.
 import re
 from typing import NamedTuple
 
-from extractor.field_extractor import find_all_label_positions, find_field_label
+from extractor.field_extractor import MARK_TEXTS, find_all_label_positions, find_field_label
 from extractor.field_map import FIELD_MAP
 
 FORM, UNCLEAR, OTHER = "form", "unclear", "other"
@@ -31,7 +31,7 @@ _LETTER_GAP = 40.0       # an item's letter is at most this far left of its text
 _HEADING_BOTTOM = 75.0   # titles are above this; Part III amounts start below it
 _ATTACHMENT_WORDS = frozenset({
     "statement", "statements", "supplemental", "supplementary", "supplement", "attachment", "attachments",
-    "continuation", "continued", "worksheet", "worksheets", "footnote", "footnotes", "supporting", "summary"})
+    "stmt", "stmts", "detail", "details", "continuation", "continued", "worksheet", "worksheets", "footnote", "footnotes", "supporting", "summary"})
 
 
 class PageGroup(NamedTuple):
@@ -49,13 +49,20 @@ def _words_to_text(words: list) -> str:
 
 
 def _lettered_items(words: list) -> set:
-    """Letters of the form's items printed with their letter in front."""
+    """Letters of the form's items printed with their letter in front. The letter must
+    start its line: "Item E - Partner's SSN" only refers to the item."""
+    def starts_item(w, bbox):
+        between_or_before = [
+            v for v in words if v is not w and v["text"] not in MARK_TEXTS and abs(v["top"] - w["top"]) < 5
+            and (w["x1"] <= v["x0"] < bbox["x0"] - 1 or 0 <= w["x0"] - v["x1"] <= _LETTER_GAP)]
+        return (0 <= bbox["x0"] - w["x1"] <= _LETTER_GAP and abs(w["top"] - bbox["top"]) < 5
+                and not between_or_before)
+
     found = set()
     for letter, starts in _ITEMS.items():
         tokens = [w for w in words if w["text"].rstrip(".") == letter]
-        if tokens and any(
-                0 <= bbox["x0"] - w["x1"] <= _LETTER_GAP and abs(w["top"] - bbox["top"]) < 5
-                for start in starts for bbox in find_all_label_positions(words, start) for w in tokens):
+        if tokens and any(starts_item(w, bbox) for start in starts
+                          for bbox in find_all_label_positions(words, start) for w in tokens):
             found.add(letter)
     return found
 
@@ -81,13 +88,16 @@ def page_kind(words: list) -> str:
     text = re.sub(r"[‐-―−]", "-", _words_to_text(words)).lower()
     items = _lettered_items(words)
     labels, numbered = _boxes(words)
-    other_form = "8865" in text and "1065" not in text       # its own Schedule K-1 looks the same
+    other_form = "8865" in text       # its own Schedule K-1 looks the same
     if len(items) >= 5 and numbered >= 8 and not other_form:
         return FORM      # practically the whole form is there
     title = "schedule k-1" in text and "1065" in text
-    heading = any(w["top"] < _HEADING_BOTTOM and w["text"].lower().strip(".,:;()-") in _ATTACHMENT_WORDS
+    heading = any(w["top"] < _HEADING_BOTTOM and _ATTACHMENT_WORDS & set(re.split(r"[^a-z]+", w["text"].lower()))
                   for w in words)
-    if title and len(items) >= 3 and labels and not heading:
+    # Software that prints only the filled-in lines: all four identity items and the
+    # form's "Final K-1" checkbox, which statements don't repeat.
+    if (title and {"A", "B", "E", "F"} <= items and "final k-1" in text and labels
+            and not heading and not other_form):
         return FORM
     if len(items) >= 3 or (title and (len(items) == 2 or labels >= 5)):
         return UNCLEAR
@@ -119,7 +129,7 @@ def group_pages(pages: list) -> list:
     pages: list of (page_index, words) tuples in document order.
     Returns: list of PageGroup. Only a clear form page starts a partner; pages after
     it belong to it, and pages before the first one go to the first partner. Without
-    any clear form page there is one group, built on the page that comes closest.
+    any clear form page there is one group, named after the page that comes closest.
     """
     if not pages:
         return []
