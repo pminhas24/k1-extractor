@@ -304,3 +304,27 @@ def test_a_missing_host_is_refused():
 def test_browser_is_told_not_to_keep_client_data(client):
     for path in ("/preview", "/export", "/status", "/"):
         assert "no-store" in client.get(path).headers["Cache-Control"], path
+
+
+# ------------------------------------------------------------- odd names and requests
+
+def test_a_very_long_file_name_uploads_and_keeps_its_name(client, temp_root):
+    name = "y" * 230 + ".pdf"
+    resp = client.post("/upload", data={"files": (io.BytesIO(fixture_bytes()), name)},
+                       content_type="multipart/form-data")
+    assert resp.status_code == 200
+    # The client's file name is not on disk either.
+    assert [os.path.basename(p) for p in files_under(temp_root)] == ["k1.pdf"]
+    read(client, resp.get_json()["file_ids"])
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(client.get("/export?layout=tabs").data))
+    assert name in str([c.value for row in wb["Overview"] for c in row])
+
+
+def test_a_malformed_extract_request_leaves_no_file_waiting(client, temp_root):
+    ids = upload(client, fixture_bytes())
+    assert client.post("/extract", json={"file_ids": [ids[0], [1]]}).status_code == 400
+    assert client.post("/extract", json={"file_ids": "abc"}).status_code == 400
+    assert client.post("/extract", json=[1]).status_code == 400
+    read(client, ids)
+    assert files_under(temp_root) == []

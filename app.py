@@ -173,7 +173,9 @@ def upload():
         fid = str(uuid.uuid4())
         tmp_dir = client_files.new_folder()
         safe_name = secure_filename(f.filename) or "upload.pdf"
-        path = os.path.join(tmp_dir, safe_name)
+        # A short fixed name: Windows limits the length of a path, and the client's
+        # name has no business in the temp folder.
+        path = os.path.join(tmp_dir, "k1.pdf")
         # The name the user knows the file by: safe_name can differ from it.
         label = re.split(r"[\\/]", f.filename or "")[-1] or safe_name
         # Listed before it is written, so a failed upload is cleaned up too.
@@ -187,11 +189,15 @@ def upload():
 @app.route("/extract", methods=["POST"])
 def extract():
     data = _get_session()
-    if not request.json:
+    body = request.json
+    if not body:
         return jsonify({"error": "JSON body required"}), 400
+    file_ids = body.get("file_ids", []) if isinstance(body, dict) else None
+    if not isinstance(file_ids, list) or not all(isinstance(fid, str) for fid in file_ids):
+        return jsonify({"error": "file_ids must be a list of ids"}), 400
     # Each PDF is read once: it is deleted right afterwards.
     to_read = []
-    for fid in request.json.get("file_ids", []):
+    for fid in file_ids:
         upload_info = data["uploads"].get(fid)
         if upload_info and not upload_info.get("read"):
             upload_info["read"] = True
@@ -291,6 +297,7 @@ def edit():
 
     fv = result["fields"][field_key]
     code = body.get("code")
+    changes_listed_code = False
     if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
         # The box's label wasn't found on the PDF, so it has no list of codes yet.
         fv = result["fields"][field_key] = []
@@ -305,6 +312,9 @@ def edit():
                 return jsonify({"error": "unknown occurrence of this code"}), 404
             same_code[occurrence]["value"] = new_value
             same_code[occurrence]["corrected"] = True
+            changes_listed_code = True
+        elif not str(new_value).strip():
+            return jsonify({"error": "a new code needs an amount"}), 400
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
     else:
@@ -316,10 +326,12 @@ def edit():
 
     # A value corrected by hand has been checked by a person, so its own
     # warnings (Item G unreadable, low confidence, more than one amount, ...)
-    # no longer apply. Other fields' warnings stay.
+    # no longer apply. Other fields' warnings stay. So does a warning about an amount
+    # without a code when a different code, already listed, was changed: that amount
+    # is still missing until it is added.
     result["warnings"] = [
         w for w in result.get("warnings", [])
-        if not (w.startswith(f"{field_key}:")
+        if not (w.startswith(f"{field_key}:") and not changes_listed_code
                 or w == f"low_confidence: {field_key}"
                 or w.startswith(f"not_found: {field_key} "))
     ]
