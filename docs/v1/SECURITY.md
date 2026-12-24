@@ -7,6 +7,7 @@ Every source file was scanned for hardcoded credentials, API keys, tokens, passw
 | File | Finding |
 |---|---|
 | `app.py` | **Clean.** Secret key reads from environment variable first: `os.environ.get("FLASK_SECRET", os.urandom(24))`. Falls back to a fresh random 24 bytes per process start. No hardcoded secret. |
+| `client_files.py` | **Clean.** Temp folder handling only. |
 | `calibrate.py` | **Clean.** No credentials. Reads only from local filesystem. |
 | `requirements.txt` | **Clean.** Dependency list only. |
 | `extractor/models.py` | **Clean.** Data classes only. |
@@ -132,13 +133,17 @@ desktop.ini
 
 ## 4. Flask Security — localhost vs. Multi-User
 
-**Is `localhost:5000` safe for single-user local use?**
+**Is it safe for single-user local use?** Yes. The server listens on `127.0.0.1` only, so other computers can't reach it, and `debug=False` is set.
 
-Yes, with two minor caveats:
+**Other websites open in the same browser** can't use it either. `app.py` (`_refuse_other_sites`) checks every request before anything else runs:
 
-1. **Other local processes can connect.** Any process running on the same machine can make requests to `localhost:5000`. This is not a real-world attack vector for a private workstation, but be aware if the machine is shared.
+- **Host** must be `127.0.0.1` or `localhost` with the port the app is really listening on. Anything else gets a 403. This stops DNS rebinding, where a website points its own name at `127.0.0.1` to read what the app shows.
+- **Origin** on every POST must be the app's own page. Another site, another port, `https` or `null` gets a 403. This stops a website from sending the app edits, uploads or a reset.
+- A POST with no `Origin` is accepted unless `Sec-Fetch-Site` says it came from another site. Browsers send `Origin` with every POST; the only callers without one are programs already running on this computer, such as the exe smoke test.
 
-2. **`debug=False` is already set.** `app.run(port=5000, debug=False)` is correct. Debug mode would expose an interactive Python console over the network — never enable it.
+**What this does not cover:** another program running on the same computer, under any account, can send requests to the port. It would need the session cookie to see any K-1.
+
+**Browser cache:** every response says `Cache-Control: no-store`, so the browser does not keep pages or values on disk. The Excel file you download is yours to look after.
 
 **What would need to change before hosting this for multiple users:**
 
@@ -150,8 +155,7 @@ Yes, with two minor caveats:
 | Rate limiting | None | Add Flask-Limiter on `/upload` and `/extract` |
 | File upload limits | Not set | Add `MAX_CONTENT_LENGTH` to Flask config |
 | Concurrent users | Single-process threading | Switch to Gunicorn with multiple workers |
-| Temp file cleanup | No cleanup code | Add cleanup after export or on session expiry |
-| CSRF protection | None (all requests are same-origin on localhost) | Add Flask-WTF CSRF tokens for POST endpoints |
+| CSRF protection | Host and Origin checks for the local address | Add CSRF tokens; allow the real host name |
 | Input validation | `secure_filename` on upload; `request.json` guard on `/extract` and `/edit` | Validate field_key against allowed keys in `/edit` to prevent session pollution |
 
 **Untrusted PDF text:** K-1 PDFs and their filenames come from other people. `static/js/app.js` escapes values and filenames (`escapeHtml`) before they go into `innerHTML`, and `excel/workbook_builder.py` writes text starting with `=` as text, so a crafted PDF can't run a script in the app or a formula in the workbook. Covered by `tests/test_untrusted_text.py`.
@@ -164,36 +168,32 @@ Yes, with two minor caveats:
 
 ## 5. Data Handling — Temp Files
 
-**Where temp files are written:**
+`client_files.py` handles every uploaded PDF. Each run of the app has one folder, `k1-extractor-…`, in the system's temp folder (on Windows `C:\Users\<username>\AppData\Local\Temp\`).
 
-```python
-tmp_dir = tempfile.mkdtemp()
-path = os.path.join(tmp_dir, safe_name)
-f.save(path)
-```
+**When a PDF is deleted:**
 
-`tempfile.mkdtemp()` creates a directory in the OS temp location:
-- Windows: `C:\Users\<username>\AppData\Local\Temp\`
-- Mac/Linux: `/tmp/`
+| When | What is deleted |
+|---|---|
+| Its extraction ends, also when it fails | That PDF, before the next one is read |
+| **Start over**, or a new batch of files | Uploaded PDFs that were never read |
+| The app closes normally | The run's whole folder |
+| The app starts | Folders of earlier runs that were cut short |
 
-**Are they cleaned up?**
+The last row is the one that counts when the console window is closed, the computer loses power or the app crashes: no exit code runs then, so nothing depends on it.
 
-**No.** The current code has no cleanup logic. Each `POST /upload` call creates a new temp directory per file, and these directories accumulate until the OS clears them (which Windows does on reboot; Linux/Mac may not).
+**Only the app's own folders are touched.** At startup a folder is deleted only if its name starts with `k1-extractor-`, it is a real folder and not a link, and it holds the app's marker file with the exact expected text, not locked by a running copy of the app. A second copy running at the same time keeps its files.
 
-**Risk:** If the tool processes sensitive client PDFs regularly, those PDFs accumulate in the temp directory and are readable by any process or user with access to that directory.
+**openpyxl** writes each sheet, client values included, to a temp file while it builds the Excel file. The app sends those to the same folder.
 
-**Mitigation options (not yet implemented):**
+**Limits:**
 
-1. After `GET /export` completes, delete each uploaded file:
-   ```python
-   import shutil
-   for upload in data["uploads"].values():
-       shutil.rmtree(os.path.dirname(upload["path"]), ignore_errors=True)
-   ```
-2. After `POST /reset`, do the same cleanup.
-3. Use `tempfile.NamedTemporaryFile(delete=True)` instead of `mkdtemp()` if the file only needs to live through the extraction call.
+- A PDF uploaded just before the app is killed stays on disk until the app starts again.
+- If another program holds a PDF open, the app tries for 2 seconds, then again at each upload and at the next start.
+- Deleting is not secure erasing: recovery software may still find deleted files. Use full-disk encryption (BitLocker or FileVault) on a computer that holds client files.
+- Versions before 1.0 left PDFs in folders named like `tmpab12cd34`. Many programs use such names, so the app can't tell which are its own and leaves them alone. If you used an earlier version with real files, clear the temp folder once by hand (Windows: Settings → System → Storage → Temporary files).
+- Values and corrections are held in memory only and are gone when the app closes.
 
-**Recommendation:** Add cleanup to the `/reset` route and to the export route for production use.
+Covered by `tests/test_client_files.py`.
 
 ---
 
@@ -234,8 +234,8 @@ Work through this checklist top to bottom before running `git push`.
 - [ ] **Test PDFs contain only fake data** — open each PDF in the `tests/` folder. Verify no real client name, valid SSN (anything other than `000-XX-XXXX`), or valid EIN appears.
 - [ ] **No real PDFs in the project folder** — `git status` should show no `.pdf` files outside of `tests/pdfs/` (or wherever your test PDFs live). If any real client PDFs were accidentally placed in the project directory, remove them now.
 - [ ] **No Excel exports staged** — `git status` should show no `.xlsx` files.
-- [ ] **`app.secret_key` is not hardcoded** — confirm `app.py` line 17 reads `os.environ.get("FLASK_SECRET", os.urandom(24))` and there is no string literal secret.
-- [ ] **`debug=False` in `app.run()`** — confirm `app.run(port=5000, debug=False)` in `app.py` line 219.
+- [ ] **`app.secret_key` is not hardcoded** — confirm `app.py` reads `os.environ.get("FLASK_SECRET", os.urandom(24))` and there is no string literal secret.
+- [ ] **`debug=False` in `app.run()`** — confirm `app.run(...)` in `app.py` has `debug=False` and `host="127.0.0.1"`.
 - [ ] **`.claude/` is excluded** — confirm `.claude/` is in `.gitignore` and not staged.
 - [ ] **Run the full test suite** — `python -m pytest tests/ -v` should show every test passing before push.
 - [ ] **Check `git diff --staged`** — do a final review of exactly what is about to be committed.

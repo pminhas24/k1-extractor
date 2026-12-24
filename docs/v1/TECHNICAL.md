@@ -25,6 +25,7 @@ Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy
 k1-extractor/
 ├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
 ├── form_labels.py                 What people see: form names, sections, plain-English warnings
+├── client_files.py                Temp folder for uploads: deletes each PDF after reading, leftovers at startup
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
 ├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
 ├── requirements.txt               Pinned dependencies: flask, pdfplumber, openpyxl, pytest
@@ -286,7 +287,7 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 |---|---|---|---|
 | `GET /` | — | — | Renders `templates/index.html` |
 | `POST /reset` | — | — | Clears all session state (uploads, results, status, corrections); returns `{"ok": true}` |
-| `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to `tempfile.mkdtemp()` |
+| `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to its own folder (`client_files.new_folder()`) and deleted when its extraction ends |
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
 | `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated`, plus `notes` and `problems`: the warnings and errors in plain English |
@@ -346,7 +347,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Fillable PDFs:** Values in ordinary form fields are read. If the fields are damaged or only exist as an XFA form, the app warns and asks for a flattened copy (print to PDF) instead.
 
-**Temp files:** Each upload goes to its own `tempfile.mkdtemp()` directory. The previous batch's directories are removed on the next upload or Start Over, but the last batch stays in the OS temp folder after the app is closed.
+**Temp files:** `client_files.py` keeps each upload in this run's own temp folder, deletes it when its extraction ends, and clears folders of earlier runs at startup. See SECURITY.md, section 5. A PDF is read once; a second `/extract` for the same id does nothing.
 
 **Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something other than a widget, a drawn box, a check glyph or strokes inside the box, is reported as "could not be read reliably" rather than guessed.
 

@@ -237,7 +237,7 @@ The tool has three steps, shown at the top of the page: **Upload → Review → 
 
 **To add your K-1 PDFs,** drag them onto the large box, or click the box to choose them. To add every PDF in a folder, click **"Choose a whole folder instead"** (this works best in Google Chrome or Microsoft Edge).
 
-Your files never leave this computer.
+Your files never leave this computer. The tool works on a temporary copy of each PDF and deletes the copy as soon as it has been read.
 
 The files appear in a list with their size. Click **Remove** to take one out. Choosing the same file twice lists it once. Two different files that happen to share a name are both kept.
 

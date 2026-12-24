@@ -173,6 +173,13 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   `sheet_format.outlineLevelRow` is set.
 - 2026-12-22: Item E is still listed after Item F; only A before B was asked for.
 
+- 2026-12-24 (v1.0, branch `build`): `client_files.py` owns every uploaded PDF. One folder per
+  run with a locked marker file; the OS drops the lock however the app ends, so the next start
+  can tell a leftover from a second running copy. `app.py` deletes each PDF in the `finally` of
+  its extraction, before its status changes. `_refuse_other_sites` checks Host and Origin
+  against the server's own `SERVER_PORT`. The guard hook also blocks foreign URLs in tests, so
+  those use other ports, `null` and look-alike hosts.
+
 ## Lessons
 
 - 2026-07-17: Previous run was interrupted (out of credits) mid-item with the fix +
