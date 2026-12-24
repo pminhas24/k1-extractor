@@ -90,7 +90,7 @@ def _note(warning: str) -> dict:
         return {"field": prefix, "group": None, "message": _sentence(text)}
     if prefix == "capital_account":
         return {"field": None, "group": "capital", "message": _sentence(text)}
-    if prefix == "form_fields":
+    if prefix in ("form_fields", "pages"):
         return {"field": None, "group": None, "message": _sentence(text)}
     return {"field": None, "group": None, "message": _sentence(warning)}
 

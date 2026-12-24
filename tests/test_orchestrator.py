@@ -4,7 +4,7 @@ from unittest.mock import patch, MagicMock
 
 from extractor.orchestrator import extract_k1
 from extractor.models import ExtractionResult, FieldValue
-from tests.conftest import make_word
+from tests.conftest import form_top, make_word
 from calibrate import calibrate
 
 PDF_DIR = os.path.join(os.path.dirname(__file__), "pdfs")
@@ -18,9 +18,7 @@ def _make_mock_page(words):
 
 def _make_header_words():
     return [
-        make_word("Schedule", 36, 28), make_word("K-1", 90, 28),
-        make_word("Form", 120, 28), make_word("1065)", 155, 28),
-        make_word("2024", 300, 28),
+        *form_top(),
         make_word("Ordinary", 36, 145), make_word("business", 84, 145),
         make_word("income", 132, 145), make_word("(loss)", 175, 145),
         make_word("45,230", 420, 145),

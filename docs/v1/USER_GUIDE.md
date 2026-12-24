@@ -260,6 +260,8 @@ Please check the values against the PDF before using them. The note at the top o
 
 **Warnings** are shown in amber beside the field they are about. Click the number of warnings (for example **"2 warnings"**) to jump to the first one, then use **Next** and **Previous**. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or they can't be read, the field is left empty with a warning. The tool never guesses.
 
+**Attachments:** the tool reads the K-1 form itself, not the statements that come with it. A warning at the top of the K-1 names those pages, for example "Pages 2 and 3 were treated as attachments". If a box says "STMT", its amount is on one of them: look it up and enter it by hand. If a page might be another K-1 but the tool can't tell, it says that too.
+
 **Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
 **Letter codes:** boxes such as Box 14 and Box 20 have one line for each code. If the PDF prints an amount without its letter, click **"Add a code"** and enter both.

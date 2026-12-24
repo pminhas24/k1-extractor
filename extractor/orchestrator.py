@@ -6,7 +6,7 @@ import pdfplumber
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from extractor.fingerprint import detect_vendor, detect_tax_year
-from extractor.page_grouper import group_pages
+from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
 from extractor.identity import find_tin, item_area_bottom, looks_like_address
@@ -400,25 +400,64 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     return fields, warnings
 
 
+def _page_list(indices: list) -> str:
+    """"Page 2", "Pages 2 and 3" or "Pages 2, 3 and 5"."""
+    numbers = [str(i + 1) for i in indices]
+    if len(numbers) == 1:
+        return f"Page {numbers[0]}"
+    return f"Pages {', '.join(numbers[:-1])} and {numbers[-1]}"
+
+
+def _page_warnings(group) -> list:
+    """What the reader must know about the pages no value was read from."""
+    warnings = []
+    title = "Schedule K-1 (Form 1065)"
+    if group.kind == OTHER:
+        warnings.append(f"pages: No page in this PDF looks like the first page of {title}, so nothing "
+                        f"was read. If it is a K-1, enter it by hand.")
+    elif group.kind != FORM:
+        warnings.append(f"pages: No page in this PDF is clearly the first page of {title}. "
+                        f"{_page_list([group.main_page_index])} comes closest and was read. "
+                        f"Check every value against the PDF.")
+    for index in group.unclear_page_indices:
+        warnings.append(f"pages: {_page_list([index])} may be the first page of another K-1, but that "
+                        f"isn't certain. Nothing was read from it. Check the PDF, and enter it by hand "
+                        f"if it is one.")
+    unclear = set(group.unclear_page_indices)
+    before = [i for i in group.leading_page_indices if i not in unclear]
+    after = [i for i in group.continuation_page_indices if i not in unclear]
+    if before:
+        come = "comes" if len(before) == 1 else "come"
+        warnings.append(f"pages: {_page_list(before)} {come} before the first K-1 in this PDF. "
+                        f"Nothing on {'it' if len(before) == 1 else 'them'} is in the export.")
+    if after:
+        was = "was treated as an attachment" if len(after) == 1 else "were treated as attachments"
+        warnings.append(f"pages: {_page_list(after)} {was} to this K-1. Amounts on "
+                        f"{'it' if len(after) == 1 else 'them'} are not in the export.")
+    return warnings
+
+
 def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
                    page_checkboxes=None, page_forms=None) -> ExtractionResult:
-    """Run Pass 3 + 4 over one page group's words only (no cross-partner bleed)."""
-    page_indices = [group.main_page_index] + group.continuation_page_indices
+    """Run Pass 3 + 4 over one page group's form page only (no cross-partner bleed)."""
+    page_indices = sorted([*group.leading_page_indices, group.main_page_index,
+                           *group.continuation_page_indices])
 
-    all_w = []
-    checkboxes = {"boxes": [], "marks": []}
-    form_problems = []
-    for idx in page_indices:
-        all_w.extend(raw_pages[idx][1])
+    # The form is one page. Attachments repeat its labels with other amounts, so
+    # values come from the form page only; the other pages are named in a warning.
+    main = group.main_page_index
+    all_w, checkboxes, form_problems = [], None, []
+    if group.kind != OTHER:
+        all_w = list(raw_pages[main][1])
         if page_forms is not None:
-            all_w.extend(page_forms[idx]["words"])
-            form_problems.extend(page_forms[idx]["problems"])
+            all_w += page_forms[main]["words"]
         if page_checkboxes is not None:
-            checkboxes["boxes"].extend(page_checkboxes[idx]["boxes"])
-            checkboxes["marks"].extend(page_checkboxes[idx]["marks"])
+            checkboxes = page_checkboxes[main]
+    if page_forms is not None:
+        form_problems = [p for i in page_indices for p in page_forms[i]["problems"]]
 
     fields, warnings = _extract_fields(all_w, bounds, checkboxes)
-    warnings = [_form_warning(p) for p in form_problems] + warnings
+    warnings = _page_warnings(group) + [_form_warning(p) for p in form_problems] + warnings
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -479,33 +518,26 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 for form in page_forms:
                     form["problems"].append("this PDF has a form whose fields could not be read")
 
-            # Pass 1: fingerprint (document-level: vendor banner and year are per-file)
-            first_page_words = raw_pages[0][1] if raw_pages else []
-            vendor = detect_vendor(first_page_words)
-            tax_year = detect_tax_year(first_page_words)
-
             # Pass 2: group pages
             groups = group_pages(raw_pages)
             if not groups:
-                return [_error_result(pdf_path, "No K-1 pages found in PDF",
-                                      vendor=vendor, tax_year=tax_year)]
-
-            bounds = load_bounds(tax_year, config_dir=config_dir)
+                return [_error_result(pdf_path, "No K-1 pages found in PDF")]
 
             results = []
             for group in groups:
+                # Pass 1: fingerprint, from the K-1 itself. A cover letter before it
+                # has its own date.
+                words = raw_pages[group.main_page_index][1]
+                vendor, tax_year = detect_vendor(words), detect_tax_year(words)
+                bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
-                    results.append(
-                        _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                                       page_checkboxes, page_forms)
-                    )
+                    result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
+                                            page_checkboxes, page_forms)
                 except Exception as exc:  # one bad partner must not drop the others
-                    results.append(_error_result(pdf_path, str(exc),
-                                                 vendor=vendor, tax_year=tax_year))
-
-            if bounds is None:
-                for result in results:
+                    result = _error_result(pdf_path, str(exc), vendor=vendor, tax_year=tax_year)
+                if bounds is None:
                     _mark_uncalibrated(result)
+                results.append(result)
             return results
 
     except Exception as exc:

@@ -180,6 +180,11 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   against the server's own `SERVER_PORT`. The guard hook also blocks foreign URLs in tests, so
   those use other ports, `null` and look-alike hosts.
 
+- 2026-12-24: `page_grouper.page_kind` decides FORM / UNCLEAR / OTHER from lettered items and
+  numbered boxes; the title proves nothing. Values are read from the form page only. Attachment,
+  leading and unclear pages are named in `pages:` warnings. Tests that use bare labels start
+  with `tests.conftest.form_top()`, or the page counts as "not a K-1" and nothing is read.
+
 ## Lessons
 
 - 2026-07-17: Previous run was interrupted (out of credits) mid-item with the fix +
