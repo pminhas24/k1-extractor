@@ -348,7 +348,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 ## 6. Known Limitations
 
-**PDF type:** Works only on PDFs with real text. `extractor/scans.py` looks at each page's words and pictures and calls it text, a scan, a scan with recognised (OCR) text, or blank. A PDF with nothing to read returns one empty K-1 with the `scan:` warning "This looks like a scan. Enter it by hand.", which stays after edits. Scanned pages among others are named in a warning, blank pages are not. OCR text is read, with a warning to check every value.
+**PDF type:** Works only on PDFs with real text. `extractor/scans.py` looks at each page's words and pictures and calls it text, a scan, a scan with recognised (OCR) text (invisible, or painted over by a large picture), ordinary text on a picture, or blank. A PDF with nothing to read returns one empty K-1 with the `scan:` warning "This looks like a scan. Enter it by hand.", which stays after edits. Scanned pages among others are named in a warning, blank pages are not. OCR text is read, with a warning to check every value.
 
 **Fillable PDFs:** Values in ordinary form fields are read. If the fields are damaged or only exist as an XFA form, the app warns and asks for a flattened copy (print to PDF) instead.
 
@@ -366,7 +366,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Whole-dollar amounts from 1 to 23** look like box numbers. They are read when their place makes it clear, and otherwise left blank with a warning.
 
-**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. Box 21 and Item N have no field in this app, so their amounts always give a warning.
+**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. In a box with letter codes, one code without an amount or one amount without a code leaves the whole box blank with a warning, because the amounts may be printed a line off. Box 21 and Item N have no field in this app, so their amounts always give a warning.
 
 **Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on the K-1's form page. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
 

@@ -225,11 +225,31 @@ def test_amounts_shifted_from_their_codes_never_change_code_or_vanish(tmp_path, 
     k1 = form(tmp_path, *[(x, 414 + 12 * i + d, t) for i, (c, a) in enumerate(wanted)
                           for x, t, d in ((456, c, 0), (540, a, shift))])
     got = codes(k1, "box_20")
-    if abs(shift) <= 6:
-        assert set(got) <= set(wanted)
+    assert set(got) <= set(wanted)
     for _, amount in wanted:
         if amount not in [v for _, v in got]:
             assert_named(k1, amount)
+
+
+@pytest.mark.parametrize("key,code_x,amount_x,top", [("box_20", 456, 540, 414), ("box_13", 320, 420, 545)])
+@pytest.mark.parametrize("spacing", [8, 9, 10, 11, 12, 14])
+@pytest.mark.parametrize("count", [2, 3])
+def test_an_amount_never_moves_to_the_next_code(tmp_path, key, code_x, amount_x, top, spacing, count):
+    wanted = [("A", "1,000"), ("N", "2,000"), ("V", "3,000")][:count]
+    for shift in range(-spacing, spacing + 1):
+        k1 = small_form(tmp_path, *[p for i, (c, a) in enumerate(wanted) for p in (
+            (code_x, top + spacing * i, c), (amount_x, top + spacing * i + shift, a))])
+        got = codes(k1, key)
+        assert set(got) <= set(wanted), (shift, got, notes(k1))
+        for _, amount in wanted:
+            assert amount in [v for _, v in got] or any(amount in m for m in notes(k1)), (shift, amount, notes(k1))
+
+
+@pytest.mark.parametrize("x,y,text,number", [
+    (330, 700, "Section 199A W-2 wages 125000", "125000"), (330, 720, "UBIA 250000", "250000"),
+    (460, 740, "AJ 75000", "75000")])
+def test_an_amount_behind_a_word_low_in_part_iii_is_named(tmp_path, x, y, text, number):
+    assert_named(form(tmp_path, (x, y, text)), number)
 
 
 @pytest.mark.parametrize("printed,numbers", [
@@ -293,3 +313,16 @@ def test_cents_without_a_zero_are_read_or_named(tmp_path, text):
 def test_cents_without_a_zero_are_numbers_in_excel(text, number):
     from excel.workbook_builder import _amount
     assert _amount(text) == number
+
+
+def test_a_footer_under_box_20_is_not_an_amount_without_a_code(tmp_path):
+    lines = [l for l in k1_page(MULTI_PARTNER[0]) if "Box 20" not in l[2]] + [
+        (300, 690, "20 Other information"), (300, 706, "Z 12,000"), (300, 722, "Drake Software 2024")]
+    k1 = read(tmp_path, build_pdf([lines]))
+    assert codes(k1, "box_20") == [("Z", "12,000")]
+    assert notes(k1) == []
+
+
+def test_a_year_like_amount_behind_a_code_is_kept(tmp_path):
+    k1 = form(tmp_path, (456, 414, "Z"), (466, 414, "2024"))
+    assert codes(k1, "box_20") == [("Z", "2024")] or notes(k1)

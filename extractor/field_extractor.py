@@ -894,13 +894,13 @@ def _rows(words: list) -> list:
             rows[-1].append(w)
         else:
             rows.append([w])
-    return [" ".join(w["text"] for w in sorted(row, key=lambda w: w["x0"])) for row in rows]
+    return [sorted(row, key=lambda w: w["x0"]) for row in rows]
 
 
 def _code_lines(section_words: list) -> list:
-    """The lines of a multi-code box. An amount printed slightly above or below its
-    code belongs to it, but only while there is one code and one amount: rows printed
-    close together are split again."""
+    """The lines of a multi-code box, as lists of words. An amount printed slightly
+    above or below its code belongs to it, but only while there is one code and one
+    amount: rows printed close together are split again."""
     lines, chain = [], []
     for w in sorted(section_words, key=lambda w: (round(w["top"]), w["x0"])) + [None]:
         if w is not None and (not chain or abs(w["top"] - chain[-1]["top"]) < 8):
@@ -910,9 +910,17 @@ def _code_lines(section_words: list) -> list:
                 bool(_CODE_RE.match(v["text"])) for v in chain) > 1:
             lines += _rows(chain)
         elif chain:
-            lines += _words_to_lines(chain)
+            lines.append(chain)
         chain = [w]
     return lines
+
+
+def _without_footer_numbers(line: list) -> list:
+    """The line, or nothing when it is a footer such as "Drake Software 2024"."""
+    numbers = [w for w in line if is_number_word(w["text"])]
+    is_text = _has_letter(line[0]["text"]) and not _CODE_RE.match(line[0]["text"])
+    return [] if numbers and is_text and "form_field" not in line[0] and all(
+        _is_form_text_number(w, line) for w in numbers) else line
 
 
 def _is_code_reference(line: str) -> bool:
@@ -930,19 +938,28 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
 
     unread: a list that receives the printed lines that have a code or a statement
     reference but not one clear amount."""
-    pairs, orphans = [], []
-    for line in _code_lines(section_words):
-        line = line.strip()
+    pairs, orphans, unclear, lone_codes = [], [], [], []
+    lines = [_without_footer_numbers(words) for words in _code_lines(section_words)]
+    texts = [" ".join(w["text"] for w in words).strip() for words in lines if words]
+    for line in texts:
         match = _MULTI_CODE_RE.match(line)
         if match and _code_line_amount(match.group(2), line[match.end():]):
             pairs.append({"code": match.group(1), "value": match.group(2).strip()})
         elif match and any(c.isdigit() for c in match.group(2)) or _is_code_reference(line) or (
                 _CODE_RE.match(line.split()[0]) and _amounts_without_code(line)) or any(
                 _GLUED_CODE_RE.match(t) for t in line.split()):
-            if unread is not None:
-                unread.append(line)
+            unclear.append(line)
+        elif _CODE_RE.match(line):
+            lone_codes.append(line)
         else:
             orphans.extend(_amounts_without_code(line))
+    # A code without an amount or an amount without a code can mean that the amounts
+    # are printed a line higher or lower than their codes. Then no pair is certain.
+    if pairs and (lone_codes or orphans):
+        unclear = [t for t in texts if any(c.isdigit() for c in t) or t in lone_codes or t in unclear]
+        pairs, orphans = [], []
+    if unread is not None:
+        unread.extend(unclear)
     return pairs, orphans
 
 
@@ -954,6 +971,9 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
 _FORM_NUMBER_BEFORE = frozenset({
     "form", "section", "sections", "sec", "§", "no", "nos", "cat", "schedule", "page", "of", "rev", "version",
     "omb", "year"})
+# Words that come before a number that isn't money, such as a software's own footer.
+_NOT_MONEY_RE = re.compile(
+    r"^(?:client|partner|investor|account|acct|id|copy|k-1|ver|version|v|v?\d+(?:\.\d+)+)[.:#]*$", re.IGNORECASE)
 _NEAR_BOX = 60.0      # a number this far below a box's label is reported with that box
 
 
@@ -1013,7 +1033,7 @@ def stray_numbers(printed_words: list, claimed_ids: set, label_bboxes: dict, lim
         if not in_part3 and _doctop(w) < money_top or _is_form_text_number(w, printed_words):
             continue
         labelled = re.fullmatch(r"#?\d+(?:\.\d)?", w["text"]) and (w["text"][0] == "#" or any(
-            _has_letter(v["text"]) and -1 <= w["x0"] - v["x1"] <= _WORD_SPACE
+            _NOT_MONEY_RE.match(v["text"]) and -1 <= w["x0"] - v["x1"] <= _WORD_SPACE
             and abs(_doctop(v) - _doctop(w)) < 3 for v in printed_words))
         above = [h for h in headings if h[0] <= _mid(w) + _SAME_LINE_TOLERANCE and h[1] <= middle < h[2]]
         if not above:
@@ -1022,7 +1042,7 @@ def stray_numbers(printed_words: list, claimed_ids: set, label_bboxes: dict, lim
         mid, _, _, key, place = max(above, key=lambda h: h[0])
         near = _mid(w) - mid <= _NEAR_BOX
         if labelled and not near:
-            continue      # "Client 10234", "K-1 #12": not money, and far from every box
+            continue      # "Client 10234", "K-1 #12"
         found.append((w["text"], key if near else None, place or f"below {_box_name(key)}"))
     return found
 

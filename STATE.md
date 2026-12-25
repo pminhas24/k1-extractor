@@ -196,6 +196,9 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - 2026-12-24: `extractor/scans.py` calls each page text, scan, recognised (OCR) or blank. A `scan:`
   warning is never cleared by an edit, on purpose. `version.py` holds the version; release notes are
   in `docs/RELEASE_NOTES_v1.0.md`. Fake scans for tests: `tests/fake_scans.py`.
+- 2026-12-24: In a multi-code box, one code without an amount or one amount without a code means the
+  amounts may be printed a line off, so none of that box's pairs are used and all are named in a
+  warning. OCR text on a scan is told by invisible or painted-over text, not by the picture alone.
 
 ## Lessons
 
