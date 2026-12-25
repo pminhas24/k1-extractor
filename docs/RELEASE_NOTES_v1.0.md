@@ -36,6 +36,8 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 - **A wrong value without a warning is still possible.** "No warnings" means the tool noticed nothing, not that the K-1 is right.
 - **The tax year** is the first year printed on the form page. A date printed above the form's title could be taken for it. Check it. It can't be corrected in the app, and stays empty for a scan: change it in Excel.
 - **Small whole amounts (1 to 23)** look like box numbers and may be left blank with a warning.
+- **Letter-code boxes** (11, 13 to 15, 17 to 20): if one code has no amount, or one amount has no code, the whole box is left blank with a warning, because the amounts may be printed a line off.
+- **Some numbers get no warning:** text at the very bottom of the page, below the form, and a number that looks like a year (2010 to 2039) after a word outside the boxes.
 - **Liabilities:** if a Beginning amount is printed too, the Ending amount is left blank with a warning.
 
 **Other**
