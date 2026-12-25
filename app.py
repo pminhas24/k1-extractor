@@ -12,6 +12,7 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 import client_files
+from version import VERSION
 from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
@@ -149,7 +150,7 @@ def _dict_to_result(d: dict):
 
 @app.route("/")
 def index():
-    return render_template("index.html", field_options=field_options(),
+    return render_template("index.html", version=VERSION, field_options=field_options(),
                            groups=[{"id": gid, "title": title} for gid, title, _ in GROUPS])
 
 
@@ -395,6 +396,7 @@ if __name__ == "__main__":
     port = _find_free_port(5000)
     url = f"http://127.0.0.1:{port}"
     print(f"K-1 Extractor starting at {url}")
+    print(f"Version {VERSION}")
     print("Your browser will open automatically. Close this window to stop the app.")
     threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     # Also clears the PDFs an earlier run left behind if it was cut short.

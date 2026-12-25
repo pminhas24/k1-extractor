@@ -26,6 +26,7 @@ k1-extractor/
 ├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
 ├── form_labels.py                 What people see: form names, sections, plain-English warnings
 ├── client_files.py                Temp folder for uploads: deletes each PDF after reading, leftovers at startup
+├── version.py                     The version shown in the app
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
 ├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
 ├── requirements.txt               Pinned dependencies: flask, pdfplumber, openpyxl, pytest
@@ -347,7 +348,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 ## 6. Known Limitations
 
-**PDF type:** Works only on digitally generated PDFs (Drake, UltraTax, ProConnect, Lacerte, GoSystem). Scanned/image PDFs return blank fields because pdfplumber cannot extract text from images.
+**PDF type:** Works only on PDFs with real text. `extractor/scans.py` looks at each page's words and pictures and calls it text, a scan, a scan with recognised (OCR) text, or blank. A PDF with nothing to read returns one empty K-1 with the `scan:` warning "This looks like a scan. Enter it by hand.", which stays after edits. Scanned pages among others are named in a warning, blank pages are not. OCR text is read, with a warning to check every value.
 
 **Fillable PDFs:** Values in ordinary form fields are read. If the fields are damaged or only exist as an XFA form, the app warns and asks for a flattened copy (print to PDF) instead.
 

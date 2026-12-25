@@ -9,6 +9,7 @@ from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
+from extractor.scans import BLANK, RECOGNISED, SCAN, page_look
 from extractor.identity import find_tin, item_area_bottom, looks_like_address
 from extractor.field_extractor import (
     find_field_label,
@@ -456,10 +457,28 @@ def _page_list(indices: list) -> str:
     return f"Pages {', '.join(numbers[:-1])} and {numbers[-1]}"
 
 
-def _page_warnings(group) -> list:
-    """What the reader must know about the pages no value was read from."""
+LOOKS_LIKE_A_SCAN = "This looks like a scan. Enter it by hand."
+
+
+def _page_warnings(group, looks=None) -> list:
+    """What the reader must know about the pages no value was read from.
+
+    looks: what extractor.scans says about each page of the PDF."""
+    looks = looks or {}
     warnings = []
     title = "Schedule K-1 (Form 1065)"
+    pages = sorted([*group.leading_page_indices, group.main_page_index, *group.continuation_page_indices])
+    if looks and group.kind != FORM and all(looks[i] in (SCAN, BLANK) for i in pages):
+        count = f" It has {len(pages)} pages, so it may hold more than one K-1." if len(pages) > 1 else ""
+        return [f"scan: {LOOKS_LIKE_A_SCAN} Nothing was read from this PDF.{count}"]
+    if looks.get(group.main_page_index) == RECOGNISED:
+        warnings.append(f"scan: {_page_list([group.main_page_index])} looks like a scan with text recognised by "
+                        f"software. Such text often has wrong digits. Check every value against the PDF.")
+    for index in pages:
+        if looks.get(index) == SCAN:
+            warnings.append(f"scan: {_page_list([index])} looks like a scan, so nothing was read from it. "
+                            f"If it is a K-1, enter it by hand.")
+    unread = {i for i in pages if looks.get(i) in (SCAN, BLANK)}
     if group.kind == OTHER:
         warnings.append(f"pages: No page in this PDF looks like the first page of {title}, so nothing "
                         f"was read. If it is a K-1, enter it by hand.")
@@ -471,7 +490,7 @@ def _page_warnings(group) -> list:
         warnings.append(f"pages: {_page_list([index])} may be the first page of another K-1, but that "
                         f"isn't certain. Nothing was read from it. Check the PDF, and enter it by hand "
                         f"if it is one.")
-    unclear = set(group.unclear_page_indices)
+    unclear = set(group.unclear_page_indices) | unread      # already named, or empty
     before = [i for i in group.leading_page_indices if i not in unclear]
     after = [i for i in group.continuation_page_indices if i not in unclear]
     if before:
@@ -486,7 +505,7 @@ def _page_warnings(group) -> list:
 
 
 def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                   page_checkboxes=None, page_forms=None) -> ExtractionResult:
+                   page_checkboxes=None, page_forms=None, looks=None) -> ExtractionResult:
     """Run Pass 3 + 4 over one page group's form page only (no cross-partner bleed)."""
     page_indices = sorted([*group.leading_page_indices, group.main_page_index,
                            *group.continuation_page_indices])
@@ -505,7 +524,9 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
         form_problems = [p for i in page_indices for p in page_forms[i]["problems"]]
 
     fields, warnings = _extract_fields(all_w, bounds, checkboxes, page_number=main + 1)
-    warnings = _page_warnings(group) + [_form_warning(p) for p in form_problems] + warnings
+    if group.kind != FORM:
+        warnings = []       # nothing was read: one reason is clearer than a list of missing items
+    warnings = _page_warnings(group, looks) + [_form_warning(p) for p in form_problems] + warnings
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -566,6 +587,9 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 for form in page_forms:
                     form["problems"].append("this PDF has a form whose fields could not be read")
 
+            looks = {i: page_look(page, raw_pages[i][1] + page_forms[i]["words"])
+                     for i, page in enumerate(pdf.pages)}
+
             # Pass 2: group pages
             groups = group_pages(raw_pages)
             if not groups:
@@ -580,10 +604,10 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
                     result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                                            page_checkboxes, page_forms)
+                                            page_checkboxes, page_forms, looks)
                 except Exception as exc:  # one bad partner must not drop the others
                     result = _error_result(pdf_path, str(exc), vendor=vendor, tax_year=tax_year)
-                    result.warnings = _page_warnings(group)
+                    result.warnings = _page_warnings(group, looks)
                 if bounds is None:
                     _mark_uncalibrated(result)
                 results.append(result)

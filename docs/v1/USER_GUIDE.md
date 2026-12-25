@@ -26,7 +26,7 @@ Follow **Section 6: Using the Tool — Step by Step** below. It is the same for 
 
 ### Step 4: When you're done
 
-Close the black console window. That stops the tool. Any results you haven't exported are discarded, so download your Excel file first.
+Close the black console window. That stops the tool. The temporary copies of your PDFs are already deleted by then; if the tool was stopped while still reading, it deletes the rest the next time it starts. Any results you haven't exported are discarded, so download your Excel file first.
 
 ⚠️ **Important:** Keep the black window open while you work. Closing it stops the tool even if the browser tab is still open.
 
@@ -36,9 +36,19 @@ Close the black console window. That stops the tool. Any results you haven't exp
 
 ## What This Tool Does
 
-K-1 Extractor reads your Schedule K-1 PDF files and automatically pulls out the numbers — partner names, EINs, Box 1 income, Box 5 interest, Box 20 codes, capital accounts, and every other field on the form. It does this for as many K-1s as you give it at once, and a single PDF that contains several partners' K-1s produces one row per partner.
+K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and pulls out the partnership and partner details, Boxes 1 to 20, the partner's liabilities and the capital account. It does this for as many K-1s as you give it at once, and one PDF can hold several partners' K-1s.
 
-When it's done, it creates an Excel file. That file has one row per partner, so you can see all your K-1 data side by side in a single spreadsheet — instead of opening each PDF one at a time and typing numbers by hand.
+You check the values on screen, correct what needs it, and download an Excel file with your K-1s side by side.
+
+**What it does not do:**
+
+- It does not replace your review. Check every value against the PDF. "No warnings" means the tool noticed nothing, not that the K-1 is right.
+- It does not read scans, statements or attachments, Box 21, or Items J, M and N.
+- It does not export to ProConnect or Lacerte, or to any other tax software. It only recognizes those names when they are printed on a K-1. The output is Excel.
+
+The full list of limits is in [RELEASE_NOTES_v1.0.md](../RELEASE_NOTES_v1.0.md). The version you have is shown at the top right of the app.
+
+⚠️ **The first time you use it on real K-1s:** start with a few you have already entered by hand, and compare every box.
 
 ---
 
@@ -51,9 +61,9 @@ You only need this section if you are **not** using `K1Extractor.exe` (for examp
 - Your **K-1 PDF files** saved in a folder on your computer
 - About 15 minutes for the first-time setup
 
-⚠️ **Important:** This tool works only with K-1 PDFs that were created by tax software (Drake, UltraTax, ProConnect, Lacerte, etc.). If your K-1s were **scanned on a scanner**, the tool cannot read them — it needs the original digital PDF, not a photo of the form.
+⚠️ **Important:** This tool works only with K-1 PDFs that were created by tax software (Drake, UltraTax, ProConnect, Lacerte, etc.). If a K-1 was **scanned**, the tool can't read it and tells you to enter it by hand. Ask for the original digital PDF if you can.
 
-💡 **Fillable PDFs:** A K-1 that was typed into a fillable PDF form and saved works too. If the tool can't read the form's fields, it tells you in the "Check these by hand" list: open the PDF, print it to a new PDF ("Microsoft Print to PDF" or "Save as PDF"), and upload that copy.
+💡 **Fillable PDFs:** A K-1 that was typed into a fillable PDF form and saved works too. If the tool can't read the form's fields, it tells you in a warning: open the PDF, print it to a new PDF ("Microsoft Print to PDF" or "Save as PDF"), and upload that copy.
 ---
 
 ## Section 3: One-Time Installation From Source (Windows)
@@ -245,7 +255,6 @@ Click **"Read PDFs"** when the list is complete. A progress bar shows how far al
 
 **If a PDF can't be read,** a message says so. The most common causes are:
 - The PDF is **password-protected** — open it in Acrobat, remove the password, and add it again.
-- The PDF is a **scanned image** — this tool cannot read scanned K-1s.
 - The file is **damaged** — export it again from your tax software.
 
 ---
@@ -263,6 +272,8 @@ Please check the values against the PDF before using them. The note at the top o
 **Attachments:** the tool reads the K-1 form itself, not the statements that come with it. A warning at the top of the K-1 names those pages, for example "Pages 2 and 3 were treated as attachments". If a box says "STMT", its amount is on one of them: look it up and enter it by hand. If a page might be another K-1 but the tool can't tell, it says that too.
 
 **Amounts the tool couldn't place:** a number printed near the boxes that isn't clearly in one of them gives a warning with the number and where it is. "See Stmt 24" is never read as 24: the box stays blank with a warning. Boxes that are really empty have no warning.
+
+**Scanned K-1s:** the tool says **"This looks like a scan. Enter it by hand."** and shows every box empty, ready for you to type in. That warning stays, also after you fill in the boxes, so a scan never looks as if the tool read it. If only one page of a PDF is a scan, the warning names the page. If a scan has text added by software (OCR), the tool reads that text and warns you to check every value, because such text often has wrong digits.
 
 **Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
@@ -354,13 +365,17 @@ Fix on Windows:
 **"A PDF could not be read"**
 The most common causes:
 - **Password-protected PDF:** Open the PDF in Adobe Acrobat or your PDF viewer, go to File → Properties → Security, and remove the password protection. Then re-upload.
-- **Scanned PDF:** If the K-1 was scanned on a physical scanner, the PDF is an image, not text. This tool cannot read image PDFs. Request a digital copy from the partnership or your tax software.
 - **Corrupted file:** Try re-exporting the K-1 from your tax software and uploading the fresh copy.
 
 ---
 
-**"Nothing could be read from this PDF"**
-Your PDF is likely a scanned image. Open the PDF and try to select text by clicking and dragging. If you can't select any text, it's a scan. See the "Scanned PDF" note above.
+**"This looks like a scan. Enter it by hand."**
+The PDF is a picture of a K-1, not text. To check, open it and try to select some text by dragging over it. If you can't, it is a scan. Ask the partnership for a digital copy, or type the values in on the Review screen.
+
+---
+
+**"No page in this PDF looks like the first page of Schedule K-1 (Form 1065)"**
+The PDF may be another form, only the attachments, or a K-1 with an unusual layout. Nothing was read, so that no wrong value ends up in your file. If it is a K-1, enter it by hand.
 
 ---
 

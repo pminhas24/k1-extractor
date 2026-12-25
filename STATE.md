@@ -193,6 +193,10 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   "statement" must exclude them.
 - 2026-12-24: Without a clear form page nothing is read at all, not even from the closest page.
 
+- 2026-12-24: `extractor/scans.py` calls each page text, scan, recognised (OCR) or blank. A `scan:`
+  warning is never cleared by an edit, on purpose. `version.py` holds the version; release notes are
+  in `docs/RELEASE_NOTES_v1.0.md`. Fake scans for tests: `tests/fake_scans.py`.
+
 ## Lessons
 
 - 2026-07-17: Previous run was interrupted (out of credits) mid-item with the fix +

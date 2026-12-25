@@ -4,7 +4,8 @@ K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and turns them into Excel: all
 
 - Batch upload of PDFs, including PDFs that hold several partners' K-1s
 - Review and correct one K-1 at a time in the browser, with each warning beside its field
-- Anything uncertain, such as unreadable 2025 Item G checkboxes, is flagged and never guessed
+- Anything uncertain is left blank with a warning, never guessed
+- Scans are not read: the app says so and asks you to enter them by hand
 - Choose which fields show in Excel, and leave SSNs and EINs out of the file completely if you want
 
 ## Quick start (Windows): K1Extractor.exe
@@ -53,6 +54,7 @@ These come from [GOAL.md](GOAL.md) and apply to every change:
 
 ## More
 
+- [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md): what is in 1.0, and its limits
 - [docs/v1/USER_GUIDE.md](docs/v1/USER_GUIDE.md): installing, using the app, reading the Excel output, troubleshooting
 - [docs/v1/TECHNICAL.md](docs/v1/TECHNICAL.md): how extraction works, routes, Excel layout, packaging
 - [docs/v1/SECURITY.md](docs/v1/SECURITY.md): security review
