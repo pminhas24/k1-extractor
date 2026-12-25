@@ -3,8 +3,9 @@ without a little text on top. All data is made up."""
 from tests.pdfs.generate_fixtures import PAGE_H, PAGE_W, _page_stream
 
 
-def pdf(pages) -> bytes:
-    """pages: (lines, picture, extra) each. picture: (x, y, width, height) in PDF points or None.
+def pdf(pages, first=b"") -> bytes:
+    """pages: (lines, picture, extra) each. first: operators before each page's text,
+    such as b"3 Tr" for invisible text. picture: (x, y, width, height) in PDF points or None.
     extra: raw content-stream operators."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
                ("<< /Type /Pages /Kids [" + " ".join(f"{5 + 2 * i} 0 R" for i in range(len(pages)))
@@ -17,7 +18,7 @@ def pdf(pages) -> bytes:
         if picture:
             x, y, w, h = picture
             stream += f"q {w} 0 0 {h} {x} {y} cm /Im1 Do Q\n".encode()
-        stream += _page_stream(lines) + b"\n" + extra + b"\n"
+        stream += first + b"\n" + _page_stream(lines) + b"\n" + extra + b"\n"
         objects.append((f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] /Resources "
                         f"<< /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >> /Contents {6 + 2 * i} 0 R >>").encode())
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")

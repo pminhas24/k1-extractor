@@ -43,7 +43,7 @@ You check the values on screen, correct what needs it, and download an Excel fil
 **What it does not do:**
 
 - It does not replace your review. Check every value against the PDF. "No warnings" means the tool noticed nothing, not that the K-1 is right.
-- It does not read scans, statements or attachments, Box 21, or Items J, M and N.
+- It does not read pictures of K-1s (scans and photos), statements or attachments, Box 21, or Items J, M and N.
 - It does not export to ProConnect or Lacerte, or to any other tax software. It only recognizes those names when they are printed on a K-1. The output is Excel.
 
 The full list of limits is in [RELEASE_NOTES_v1.0.md](../RELEASE_NOTES_v1.0.md). The version you have is shown at the top right of the app.
@@ -61,7 +61,7 @@ You only need this section if you are **not** using `K1Extractor.exe` (for examp
 - Your **K-1 PDF files** saved in a folder on your computer
 - About 15 minutes for the first-time setup
 
-⚠️ **Important:** This tool works only with K-1 PDFs that were created by tax software (Drake, UltraTax, ProConnect, Lacerte, etc.). If a K-1 was **scanned**, the tool can't read it and tells you to enter it by hand. Ask for the original digital PDF if you can.
+⚠️ **Important:** This tool needs digital PDFs with real text, such as the ones tax software makes. If a K-1 was **scanned**, the tool tells you to enter it by hand. If software added text to the scan (OCR), the tool reads that text and warns you to check every value. Ask for the original digital PDF if you can.
 
 💡 **Fillable PDFs:** A K-1 that was typed into a fillable PDF form and saved works too. If the tool can't read the form's fields, it tells you in a warning: open the PDF, print it to a new PDF ("Microsoft Print to PDF" or "Save as PDF"), and upload that copy.
 ---
@@ -273,7 +273,7 @@ Please check the values against the PDF before using them. The note at the top o
 
 **Amounts the tool couldn't place:** a number printed near the boxes that isn't clearly in one of them gives a warning with the number and where it is. "See Stmt 24" is never read as 24: the box stays blank with a warning. Boxes that are really empty have no warning.
 
-**Scanned K-1s:** the tool says **"This looks like a scan. Enter it by hand."** and shows every box empty, ready for you to type in. That warning stays, also after you fill in the boxes, so a scan never looks as if the tool read it. If only one page of a PDF is a scan, the warning names the page. If a scan has text added by software (OCR), the tool reads that text and warns you to check every value, because such text often has wrong digits.
+**Scanned K-1s:** the tool says **"This looks like a scan. Enter it by hand."** and shows every box empty, ready for you to type in. That warning stays, also after you fill in the boxes, so a scan never looks as if the tool read it. If only one page of a PDF is a scan, the warning names the page. If a scan has text added by software (OCR), the tool reads that text and warns you to check every value, because such text often has wrong digits. It can't recognize every such scan, so always check.
 
 **Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
@@ -319,7 +319,7 @@ The file goes to your browser's download location, usually your **Downloads** fo
 
 **Hidden rows:** a note at the top says how many rows are hidden, for example "12 rows are hidden. Click the 2 at the top left to show them." The small **1** and **2** are to the left of column A. Click **2** to show every row and **1** to hide them again. In the one-sheet layout, a row that is empty is hidden only if it is empty for all the K-1s beside each other.
 
-**Amounts** are real numbers, so you can add them up. Negative amounts are in parentheses. Withdrawals are always negative, such as (7,500), whether the PDF prints 7,500 or (7,500). Each letter code, such as Box 20 Z, has its own row. A dash (—) means the box is empty on the K-1.
+**Amounts** are real numbers, so you can add them up. Negative amounts are in parentheses. Withdrawals are always negative, such as (7,500), whether the PDF prints 7,500 or (7,500). Each letter code, such as Box 20 Z, has its own row. A dash (—) means the tool has no value for that box: it is empty on the K-1, or a warning says why it wasn't read.
 
 **Status** tells you where a value came from:
 

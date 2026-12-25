@@ -24,7 +24,7 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 
 **What it can't read**
 
-- **Scans and photos.** The tool reads text, not pictures. If a scan has text added by software (OCR), it reads that text, but the digits may be wrong. It warns you on every such page it recognises.
+- **Scans and photos.** The tool reads text, not pictures. If a scan has text added by software (OCR), it reads that text, but the digits may be wrong. It warns you when it can tell that the text was added to a scan, but it can't always tell.
 - **Attachments and statements.** Only the K-1 form itself is read. If a box says "STMT", look up the amount and enter it by hand.
 - **Box 21, Item J (profit, loss and capital percentages), Item M and Item N** are not in the export. An amount in Box 21 or Item N gives a warning. Item J gives none.
 - **Other K-1s:** Form 1120-S, Form 1041, Form 8865 and state K-1s are not supported.
@@ -34,7 +34,7 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 
 - **It was tested only on synthetic K-1s**, never on a real client's: the 2025 IRS form filled in with made-up values, and simple made-up pages for other layouts. Output from real tax software has not been tested. Start with a few K-1s you have already entered by hand and compare every box.
 - **A wrong value without a warning is still possible.** "No warnings" means the tool noticed nothing, not that the K-1 is right.
-- **The tax year** is the first year printed on the form page. A date printed above the form's title could be taken for it. Check it.
+- **The tax year** is the first year printed on the form page. A date printed above the form's title could be taken for it. Check it. It can't be corrected in the app, and stays empty for a scan: change it in Excel.
 - **Small whole amounts (1 to 23)** look like box numbers and may be left blank with a warning.
 - **Liabilities:** if a Beginning amount is printed too, the Ending amount is left blank with a warning.
 

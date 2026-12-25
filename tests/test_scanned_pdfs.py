@@ -52,21 +52,69 @@ def test_a_scanned_page_among_real_k1s_is_named(tmp_path):
     assert messages(results[1]) == []
 
 
-def test_a_scanned_k1_behind_a_letter_is_named(tmp_path):
-    [k1] = read(tmp_path, LETTER, SCAN)
-    assert any("Page 2 looks like a scan" in m for m in messages(k1))
-    assert not has_values(k1)
-
-
 def test_blank_back_pages_are_quiet(tmp_path):
     results = read(tmp_path, ALPHA, BLANK, BRAVO, BLANK)
     assert [messages(r) for r in results] == [[], []]
 
 
-def test_text_recognised_on_a_scan_is_flagged(tmp_path):
-    [k1] = read(tmp_path, (k1_page(MULTI_PARTNER[0]), FULL_PAGE, b""))
+TEXT = k1_page(MULTI_PARTNER[0])
+MARGINS = (40, 60, 532, 672)
+
+
+def read_bytes(tmp_path, data):
+    path = tmp_path / "k1.pdf"
+    path.write_bytes(data)
+    return extract_all_k1s(str(path))
+
+
+@pytest.mark.parametrize("picture", [FULL_PAGE, MARGINS, (0, 396, 612, 396)], ids=["full", "margins", "half"])
+def test_invisible_text_on_a_scan_is_flagged(tmp_path, picture):
+    [k1] = read_bytes(tmp_path, pdf([(TEXT, picture, b"")], first=b"3 Tr"))
     assert k1.fields["box_1"].value == "11,111"
     assert any("scan" in m and "Check every value" in m for m in messages(k1))
+
+
+def test_text_hidden_behind_a_scan_is_flagged(tmp_path):
+    x, y, w, h = MARGINS
+    [k1] = read(tmp_path, (TEXT, None, f"q {w} 0 0 {h} {x} {y} cm /Im1 Do Q".encode()))
+    assert any("scan" in m and "Check every value" in m for m in messages(k1))
+
+
+@pytest.mark.parametrize("picture", [FULL_PAGE, (20, 20, 572, 752)])
+def test_a_background_picture_does_not_make_a_scan(tmp_path, picture):
+    [k1] = read(tmp_path, (TEXT, picture, b""))
+    assert messages(k1) == []
+
+
+@pytest.mark.parametrize("white", [b"1 g 0 0 612 792 re f", b"1 1 1 rg 0 0 612 792 re f", b"0 0 0 0 k 0 0 612 792 re f"])
+def test_a_blank_page_painted_white_is_quiet(tmp_path, white):
+    results = read(tmp_path, ALPHA, ([], None, white), BRAVO, ([], None, white))
+    assert [messages(r) for r in results] == [[], []]
+
+
+FAX = ([(20, 10 + 12 * i, "FAX 2025-01-05 from Test Office to Test Partner page 1 of 1") for i in range(3)], FULL_PAGE, b"")
+BATES = ([(400, 770, "TEST 000123")], (0, 400, 612, 370), b"")
+
+
+@pytest.mark.parametrize("pages", [[LETTER, SCAN], [FAX], [BATES], [LETTER, FAX]],
+                         ids=["letter first", "fax header", "smaller picture", "letter and fax"])
+def test_an_unread_scan_always_says_enter_it_by_hand(tmp_path, pages):
+    [k1] = read(tmp_path, *pages)
+    assert not has_values(k1)
+    assert messages(k1)[0].startswith(SAYS)
+    assert k1.warnings[0].startswith("scan: This looks like a scan.")       # opens every box on the screen
+    if len(pages) == 2:
+        assert "Page 2" in messages(k1)[0]
+
+
+def test_every_k1_tab_of_a_scan_says_so(tmp_path):
+    client_app = app_module.app.test_client()
+    ids = upload(client_app, pdf([SCAN]))
+    read_in_app(client_app, ids)
+    wb = load_workbook(io.BytesIO(client_app.get("/export?layout=tabs").data))
+    client_app.post("/reset")
+    tabs = [ws for ws in wb if ws.title not in ("Overview", "Warnings")]
+    assert len(tabs) == 1 and SAYS in str([c.value for r in tabs[0].iter_rows(max_row=6) for c in r])
 
 
 def test_a_logo_does_not_make_a_scan(tmp_path):
@@ -103,3 +151,11 @@ def test_a_scan_opens_with_every_box_ready_to_fill_in():
     assert {"box_1", "box_2", "box_20"} <= set(out["fields"])
     plain = run_app([k1_row(fields=fields)])
     assert "box_1" not in plain["fields"]
+
+
+def test_a_page_with_only_a_stamp_is_not_blank():
+    from types import SimpleNamespace
+    from extractor.scans import SCAN as LOOKS_SCANNED, page_look
+    page = SimpleNamespace(width=612, height=792, images=[], curves=[], lines=[], rects=[],
+                           annots=[{"data": {}}])
+    assert page_look(page, []) == LOOKS_SCANNED

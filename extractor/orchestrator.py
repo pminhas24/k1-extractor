@@ -9,7 +9,7 @@ from extractor.fingerprint import detect_vendor, detect_tax_year
 from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
-from extractor.scans import BLANK, RECOGNISED, SCAN, page_look
+from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
 from extractor.identity import find_tin, item_area_bottom, looks_like_address
 from extractor.field_extractor import (
     find_field_label,
@@ -468,9 +468,15 @@ def _page_warnings(group, looks=None) -> list:
     warnings = []
     title = "Schedule K-1 (Form 1065)"
     pages = sorted([*group.leading_page_indices, group.main_page_index, *group.continuation_page_indices])
-    if looks and group.kind != FORM and all(looks[i] in (SCAN, BLANK) for i in pages):
-        count = f" It has {len(pages)} pages, so it may hold more than one K-1." if len(pages) > 1 else ""
-        return [f"scan: {LOOKS_LIKE_A_SCAN} Nothing was read from this PDF.{count}"]
+    # No K-1 was found, but some pages are pictures: the K-1 may well be one of them.
+    pictures = [i for i in pages if looks.get(i) in (SCAN, RECOGNISED, PICTURE)]
+    if looks and group.kind != FORM and (pictures or all(looks[i] == BLANK for i in pages)):
+        text = f"scan: {LOOKS_LIKE_A_SCAN} Nothing was read from this PDF."
+        if any(looks[i] not in (SCAN, BLANK) for i in pages):
+            text += f" {_page_list(pictures)} {'is a picture' if len(pictures) == 1 else 'are pictures'}."
+        if len(pictures) > 1:
+            text += " There may be more than one K-1."
+        return [text]
     if looks.get(group.main_page_index) == RECOGNISED:
         warnings.append(f"scan: {_page_list([group.main_page_index])} looks like a scan with text recognised by "
                         f"software. Such text often has wrong digits. Check every value against the PDF.")

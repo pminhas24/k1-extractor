@@ -1,11 +1,11 @@
 """Pages without text to read: scans, blank pages, and scans with recognised text."""
+import re
 
-TEXT, SCAN, RECOGNISED, BLANK = "text", "scan", "recognised", "blank"
+TEXT, SCAN, RECOGNISED, PICTURE, BLANK = "text", "scan", "recognised", "picture", "blank"
 
 _FEW_WORDS = 20          # a scanner's stamp or a page number, not a form
 _HARDLY_ANY = 5          # the same on a page whose text was turned into drawn shapes
-_SCAN_COVER = 0.5        # share of the page under pictures
-_FULL_COVER = 0.8
+_LARGE_COVER = 0.3       # share of the page under pictures; a logo covers far less
 
 
 def readable_words(words: list) -> int:
@@ -26,18 +26,52 @@ def _picture_cover(page) -> float:
     return min(area / (width * height), 1.0)
 
 
+def _is_white(color) -> bool:
+    """Is it white in gray, RGB or CMYK? Anything unknown is not."""
+    if isinstance(color, (int, float)):
+        color = (color,)
+    try:
+        parts = [float(c) for c in color]
+    except (TypeError, ValueError):
+        return False
+    return parts == [0.0] * 4 if len(parts) == 4 else len(parts) in (1, 3) and all(p >= 0.99 for p in parts)
+
+
+def _can_be_seen(shape: dict) -> bool:
+    return bool(shape.get("fill") and not _is_white(shape.get("non_stroking_color"))
+                or shape.get("stroke") and not _is_white(shape.get("stroking_color")))
+
+
+def _text_is_hidden(page) -> bool:
+    """Is the page's text invisible or painted over by a picture? That is how
+    software adds recognised text to a scan. True when it can't be told."""
+    try:
+        commands = b"\n".join(getattr(c, "resolve", lambda c=c: c)().get_data() for c in page.page_obj.contents)
+        commands = re.sub(rb"\((?:\\.|[^\\()])*\)", b"()", commands, flags=re.DOTALL)
+        if re.search(rb"\b3\s+Tr\b", commands):
+            return True
+        text = re.search(rb"\bT[jJ]\b", commands)
+        return text is None or re.search(rb"\b(?:Do|BI)\b", commands[text.end():]) is not None
+    except Exception:
+        return True
+
+
 def page_look(page, words: list) -> str:
-    """TEXT, SCAN, RECOGNISED (a full-page picture with text on it) or BLANK.
+    """TEXT, SCAN, RECOGNISED (a scan with text added by software), PICTURE (ordinary
+    text on a large picture) or BLANK.
     words: everything readable on the page, typed form fields included."""
     count = readable_words(words)
     try:
         cover = _picture_cover(page)
-        shapes = bool(page.curves)
-        drawn = bool(words or page.images or shapes or page.lines or page.rects)
+        shapes = any(_can_be_seen(c) for c in page.curves)
+        drawn = bool(words or page.images or shapes or page.annots
+                     or any(_can_be_seen(s) for s in page.lines + page.rects))
     except Exception:
         cover, shapes, drawn = 0.0, False, True      # can't tell: never call it blank
     if not count:
         return SCAN if drawn else BLANK
-    if count < _FEW_WORDS and cover >= _SCAN_COVER or count < _HARDLY_ANY and shapes:
+    if count < _FEW_WORDS and cover >= _LARGE_COVER or count < _HARDLY_ANY and shapes:
         return SCAN
-    return RECOGNISED if cover >= _FULL_COVER else TEXT
+    if cover < _LARGE_COVER:
+        return TEXT
+    return RECOGNISED if _text_is_hidden(page) else PICTURE

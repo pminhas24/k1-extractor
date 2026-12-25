@@ -456,7 +456,11 @@ def _write_k1(sheet: _Sheet, k1: _K1, choice: Choice, names: dict):
     sheet.indented_from = 3
     sheet.line(k1.title, 16, bold=True)
     sheet.line(f"From {_file_label(k1.result, names)}", color="5A6967")
-    sheet.line(CHECK_FIRST)
+    scan = next((w for w in k1.result.warnings if w.startswith("scan: ")), None)
+    if scan:
+        sheet.line(sheet.redact(scan.removeprefix("scan: ")), bold=True, color="7A4B00")
+    else:
+        sheet.line(CHECK_FIRST)
     note_row = sheet.line("")
     sheet.header(["On the form", "Field", "Value", "Status"])
     ws.cell(sheet.row, 3).alignment = _VALUE_SIDE
