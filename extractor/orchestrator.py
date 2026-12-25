@@ -606,7 +606,9 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 # Pass 1: fingerprint, from the K-1 itself. A cover letter before it
                 # has its own date.
                 words = raw_pages[group.main_page_index][1]
-                vendor, tax_year = detect_vendor(words), detect_tax_year(words)
+                vendor = detect_vendor(words)
+                # A date on a letter or a scanner's stamp is not the K-1's year.
+                tax_year = detect_tax_year(words) if group.kind == FORM else "unknown"
                 bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
                     result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,

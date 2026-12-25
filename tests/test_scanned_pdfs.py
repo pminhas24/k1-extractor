@@ -159,3 +159,28 @@ def test_a_page_with_only_a_stamp_is_not_blank():
     page = SimpleNamespace(width=612, height=792, images=[], curves=[], lines=[], rects=[],
                            annots=[{"data": {}}])
     assert page_look(page, []) == LOOKS_SCANNED
+
+
+@pytest.mark.parametrize("pages", [
+    [([(300, 770, "TEST-000123 2026-03-05")], FULL_PAGE, b"")],
+    [([(36, 60, "March 5, 2026"), (36, 90, "Dear Partner, your K-1 is enclosed.")], None, b""), SCAN]],
+    ids=["stamp", "letter"])
+def test_a_scan_has_no_tax_year(tmp_path, pages):
+    [k1] = read(tmp_path, *pages)
+    assert k1.tax_year == "unknown"
+
+
+def test_invisible_text_in_its_own_layer_is_found():
+    """OCRmyPDF keeps the recognised text in a form object; a page number may be printed on top."""
+    from types import SimpleNamespace
+    from extractor.scans import RECOGNISED, page_look
+
+    def stream(data, **attrs):
+        return SimpleNamespace(get_data=lambda: data, attrs=attrs)
+    layer = stream(b"BT 3 Tr (Schedule) Tj ET", Subtype="/Form")
+    page = SimpleNamespace(
+        width=612, height=792, curves=[], lines=[], rects=[], annots=[],
+        images=[{"x0": 0, "x1": 612, "top": 0, "bottom": 792}],
+        page_obj=SimpleNamespace(contents=[stream(b"/Im1 Do /Fm1 Do BT (12) Tj ET")],
+                                 resources={"XObject": {"Fm1": layer}}))
+    assert page_look(page, [{"text": "word"}] * 50) == RECOGNISED

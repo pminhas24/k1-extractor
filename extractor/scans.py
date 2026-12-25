@@ -42,13 +42,30 @@ def _can_be_seen(shape: dict) -> bool:
                 or shape.get("stroke") and not _is_white(shape.get("stroking_color")))
 
 
+_INVISIBLE_RE = re.compile(rb"\b3\s+Tr\b")
+
+
+def _resolved(obj):
+    return obj.resolve() if hasattr(obj, "resolve") else obj
+
+
+def _has_invisible_layer(page) -> bool:
+    """OCRmyPDF, for one, keeps the recognised text in a form object of its own."""
+    objects = _resolved((_resolved(page.page_obj.resources) or {}).get("XObject")) or {}
+    for obj in map(_resolved, objects.values()):
+        subtype = _resolved(obj.attrs.get("Subtype"))
+        if str(getattr(subtype, "name", subtype)).strip("/") == "Form" and _INVISIBLE_RE.search(obj.get_data()):
+            return True
+    return False
+
+
 def _text_is_hidden(page) -> bool:
     """Is the page's text invisible or painted over by a picture? That is how
     software adds recognised text to a scan. True when it can't be told."""
     try:
-        commands = b"\n".join(getattr(c, "resolve", lambda c=c: c)().get_data() for c in page.page_obj.contents)
+        commands = b"\n".join(_resolved(c).get_data() for c in page.page_obj.contents)
         commands = re.sub(rb"\((?:\\.|[^\\()])*\)", b"()", commands, flags=re.DOTALL)
-        if re.search(rb"\b3\s+Tr\b", commands):
+        if _INVISIBLE_RE.search(commands) or _has_invisible_layer(page):
             return True
         text = re.search(rb"\bT[jJ]\b", commands)
         return text is None or re.search(rb"\b(?:Do|BI)\b", commands[text.end():]) is not None
