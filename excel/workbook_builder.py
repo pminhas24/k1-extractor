@@ -57,7 +57,7 @@ class Choice:
 # ---------------------------------------------------------------- amounts and text
 
 # Dollar amounts as printed or typed: 12000, 1,234.56, $1,234, -250, (1,234).
-_AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?)(\))?")
+_AMOUNT_RE = re.compile(r"\$?(\()?\$?(-)?\$?((?:\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(\.\d{1,2})?)(\))?")
 
 
 def _amount(text: str):

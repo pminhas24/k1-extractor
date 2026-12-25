@@ -1,6 +1,7 @@
 """A number printed near the boxes is either read or named in a warning.
 Boxes that really are empty stay quiet."""
 import os
+import re
 
 import pytest
 
@@ -194,3 +195,101 @@ def test_typed_fields_behave_as_before(tmp_path):
     k1 = read(tmp_path, data)
     assert k1.fields["box_1"].value == "1,234"
     assert_named(k1, "99")
+
+
+# ------------------------------------------- found by trying to break the above
+
+def codes(k1, key):
+    value = k1.fields[key]
+    return [(c.code, c.value) for c in value] if isinstance(value, list) else []
+
+
+def small_form(tmp_path, *printed):
+    text = IDENTITY["text"] + [(x, H - y - 2, 7, t) for x, y, t in printed]
+    with open(os.path.join(PDFS, IRS_2025_FORM), "rb") as f:
+        return read(tmp_path, build_flattened_2025_form(f.read(), {**IDENTITY, "text": text}))
+
+
+@pytest.mark.parametrize("spacing", [6.5, 7, 7.5, 7.9, 8.4, 11])
+def test_close_code_lines_are_all_read(tmp_path, spacing):
+    wanted = [("A", "1,000"), ("N", "2,000"), ("V", "3,000"), ("Z", "4,000")]
+    k1 = small_form(tmp_path, *[(x, 414 + spacing * i, t) for i, (c, a) in enumerate(wanted)
+                                for x, t in ((456, c), (540, a))])
+    assert codes(k1, "box_20") == wanted
+    assert notes(k1) == []
+
+
+@pytest.mark.parametrize("shift", range(-10, 11, 2))
+def test_amounts_shifted_from_their_codes_never_change_code_or_vanish(tmp_path, shift):
+    wanted = [("A", "1,000"), ("N", "2,000"), ("Z", "3,000")]
+    k1 = form(tmp_path, *[(x, 414 + 12 * i + d, t) for i, (c, a) in enumerate(wanted)
+                          for x, t, d in ((456, c, 0), (540, a, shift))])
+    got = codes(k1, "box_20")
+    if abs(shift) <= 6:
+        assert set(got) <= set(wanted)
+    for _, amount in wanted:
+        if amount not in [v for _, v in got]:
+            assert_named(k1, amount)
+
+
+@pytest.mark.parametrize("printed,numbers", [
+    ([(320, 473, "A 1,234 B 5,678")], ["1,234", "5,678"]), ([(320, 473, "A 1,234 $5,000")], ["5,000"]),
+    ([(320, 473, "A 1,234 <500>")], ["500"]), ([(320, 473, "A 1,234 STMT 5,000")], ["5,000"]),
+    ([(320, 473, "A 1,234 STMT")], ["1,234"]), ([(320, 473, "A 1,234 B")], ["1,234"]),
+    ([(455, 414, "Z 1,000 AH 2,000")], ["1,000", "2,000"]), ([(455, 414, "A5000")], ["5000"])])
+def test_nothing_behind_the_first_amount_of_a_code_line_is_dropped(tmp_path, printed, numbers):
+    k1 = form(tmp_path, *printed)
+    read_values = [v for key in ("box_11", "box_12", "box_13", "box_20") for _, v in codes(k1, key)]
+    for number in numbers:
+        if number not in read_values:
+            assert_named(k1, number)
+
+
+@pytest.mark.parametrize("text", [
+    "See Stmts 24, 25", "See Stmts 3, 24", "STMT 1, 30", "See Stmt 24 & 26", "See Stmt 24 and 26",
+    "Stmts 24 - 26", "See Stmts 24, 25, 26", "See Stmt24", "See Ref 24"])
+def test_a_list_of_statements_is_never_an_amount(tmp_path, text):
+    k1 = form(tmp_path, (330, 88, text))
+    assert k1.fields["box_1"].value == "" and k1.fields["box_1"].confidence == "low"
+    assert_named(k1, "24" if "24" in text else "30")
+    k1 = form(tmp_path, (200, 630, text))
+    assert k1.fields["capital_beginning"].value == ""
+    assert notes(k1)
+
+
+@pytest.mark.parametrize("printed", [
+    [(340, 86, "See Stmt"), (430, 98, "24")], [(320, 86, "See Statement"), (433, 98, "5")],
+    [(330, 86, "STMT"), (432, 98, "24")], [(320, 86, "See Stmts"), (400, 98, "24, 25")]])
+def test_a_statement_number_on_the_next_line_is_never_an_amount(tmp_path, printed):
+    k1 = form(tmp_path, *printed)
+    assert k1.fields["box_1"].value == "" and k1.fields["box_1"].confidence == "low"
+    assert notes(k1)
+
+
+@pytest.mark.parametrize("text", ["Client 10234", "Partner 3", "K-1 #12 of 45", "v2025.1 18.2"])
+@pytest.mark.parametrize("x", [36, 330, 480])
+@pytest.mark.parametrize("y", [770, 778, 786])
+def test_an_ordinary_footer_is_quiet(tmp_path, x, y, text):
+    k1 = form(tmp_path, (x, y, text), **{k: v for k, v in K1_2025_DEMO.items() if k != "text"})
+    assert notes(k1) == []
+
+
+@pytest.mark.parametrize("text", ["Client 10234", "Partner 3", "K-1 #12 of 45", "v2025.1 18.2"])
+@pytest.mark.parametrize("y", [720, 745])
+def test_a_label_in_the_irs_use_area_is_quiet_but_an_amount_is_not(tmp_path, y, text):
+    assert notes(form(tmp_path, (330, y, text))) == []
+    assert_named(form(tmp_path, (330, y, "Income 4,321")), "4,321")
+
+
+@pytest.mark.parametrize("text", [".50", "(.50)", "-.75", "$.50", ".99-", "=1234", "- 500", "500 -", "( 500"])
+def test_cents_without_a_zero_are_read_or_named(tmp_path, text):
+    k1 = form(tmp_path, (400, 88, text))
+    if k1.fields["box_1"].value != text:
+        assert k1.fields["box_1"].value == ""
+        assert_named(k1, re.search(r"[\d.]+", text).group())
+
+
+@pytest.mark.parametrize("text,number", [(".50", 0.5), ("(.50)", -0.5), ("-.75", -0.75), ("$.50", 0.5), (".", None)])
+def test_cents_without_a_zero_are_numbers_in_excel(text, number):
+    from excel.workbook_builder import _amount
+    assert _amount(text) == number
