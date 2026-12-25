@@ -199,6 +199,8 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - 2026-12-24: In a multi-code box, one code without an amount or one amount without a code means the
   amounts may be printed a line off, so none of that box's pairs are used and all are named in a
   warning. OCR text on a scan is told by invisible or painted-over text, not by the picture alone.
+- 2026-12-24: v1.0 work is on `build` in four groups, each with verifier PASS: client files (2a7e1d4),
+  attachment pages (8aa9a7c), no silent blanks (1867b95), scans and release prep (6e2620c). 1296 tests.
 
 ## Lessons
 
