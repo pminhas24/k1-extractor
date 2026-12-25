@@ -441,7 +441,9 @@ function detailHtml(k) {
   </header>${warningNavHtml(k)}`;
   if (k.problems.length) return head + k.problems.map(p => `<p class="message message-error">${escapeHtml(p)}</p>`).join('');
 
-  const showEmpty = $('show-empty').checked;
+  // A scan has to be typed in, so all its boxes are there from the start.
+  const isScan = (k.warnings || []).some(w => w.startsWith('scan: This looks like a scan.'));
+  const showEmpty = $('show-empty').checked || isScan;
   const general = k.notes.filter(n => !n.field && !n.group).map(noteHtml).join('');
   const sections = GROUPS.map(g => {
     const rows = FIELDS.filter(f => f.group === g.id).map(f => fieldHtml(k, f, showEmpty)).join('');

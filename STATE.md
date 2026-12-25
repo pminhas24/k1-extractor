@@ -136,11 +136,11 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   (`calibrated is False`) when pytest runs from the repo root. CI has no such file.
 - 2026-12-21: `tests/js_app.py` runs the real `app.js` under Node when Node is
   installed; otherwise those tests skip.
-- 2026-12-21: Known gaps, not fixed: clearing a multi-code cell turns it green although
-  nothing is saved; `See Stmt 24` reads as 24, and `See Statement`
-  with its number 30pt or more away or on the next line reads as that number; on the
-  older layout with no item H or I, a blank partner name can return a label with
-  unusual text after it, such as `Distributions (see instructions)`.
+- 2026-12-24: The 2026-12-21 gaps are fixed on `build`: statement references ("See Stmt 24", with
+  its number far away or on the next line) are never amounts, and a cleared code shows green only
+  when the server saved it (a new code without an amount gets a 400). Known gap, not fixed: on the
+  older layout with no item H or I, a blank partner name can return a label with unusual text
+  after it, such as `Distributions (see instructions)`.
 - 2026-12-21: `extractor/identity.py` holds the rules for items B, E and F. A bare 1-23
   is an amount unless its own box label follows it; doubtful ones are left blank with a
   warning (`doubtful_small_numbers`).
@@ -172,6 +172,35 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   removes ID numbers that were unticked. Excel shows the 1/2 outline buttons only when
   `sheet_format.outlineLevelRow` is set.
 - 2026-12-22: Item E is still listed after Item F; only A before B was asked for.
+
+- 2026-12-24 (v1.0, branch `build`): `client_files.py` owns every uploaded PDF. One folder per
+  run with a locked marker file; the OS drops the lock however the app ends, so the next start
+  can tell a leftover from a second running copy. `app.py` deletes each PDF in the `finally` of
+  its extraction, before its status changes. `_refuse_other_sites` checks Host and Origin
+  against the server's own `SERVER_PORT`. The guard hook also blocks foreign URLs in tests, so
+  those use other ports, `null` and look-alike hosts.
+
+- 2026-12-24: `page_grouper.page_kind` decides FORM / UNCLEAR / OTHER from lettered items and
+  numbered boxes; the title proves nothing. Values are read from the form page only. Attachment,
+  leading and unclear pages are named in `pages:` warnings. Tests that use bare labels start
+  with `tests.conftest.form_top()`, or the page counts as "not a K-1" and nothing is read.
+
+- 2026-12-24: No silent blanks. `place_amounts` places every number-like word
+  (`is_number_word`), and one that isn't clearly an amount ("1,234-", "(1,234") leaves its box blank
+  with a warning. What is left over in Part III and Items K to N goes to `stray_numbers`: it flags
+  the box above within 60pt, or gives an `unplaced:` warning (Box 21, Item N, unknown boxes).
+  `form_text_ids` holds the form's own sentences about statements; any new rule about the word
+  "statement" must exclude them.
+- 2026-12-24: Without a clear form page nothing is read at all, not even from the closest page.
+
+- 2026-12-24: `extractor/scans.py` calls each page text, scan, recognised (OCR) or blank. A `scan:`
+  warning is never cleared by an edit, on purpose. `version.py` holds the version; release notes are
+  in `docs/RELEASE_NOTES_v1.0.md`. Fake scans for tests: `tests/fake_scans.py`.
+- 2026-12-24: In a multi-code box, one code without an amount or one amount without a code means the
+  amounts may be printed a line off, so none of that box's pairs are used and all are named in a
+  warning. OCR text on a scan is told by invisible or painted-over text, not by the picture alone.
+- 2026-12-24: v1.0 work is on `build` in four groups, each with verifier PASS: client files (2a7e1d4),
+  attachment pages (8aa9a7c), no silent blanks (1867b95), scans and release prep (6e2620c). 1296 tests.
 
 ## Lessons
 

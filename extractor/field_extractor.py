@@ -423,7 +423,7 @@ def find_field_label(words: list, field_def: dict) -> dict | None:
 # ---------------------------------------------------------------------------
 
 # Dollar amounts as printed: 250, 12000, 1,234, 1,234.56, (1,234), -250, $1,234, 0.
-AMOUNT_RE = re.compile(r"^\(?-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\)?$")
+AMOUNT_RE = re.compile(r"^\(?-?\$?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?|\.\d{1,2})\)?$")
 # Box numbers printed next to labels on the K-1 (boxes 1-23, e.g. "9a", "21").
 _BOX_NUMBER_TOKEN_RE = re.compile(r"^(?:[1-9]|1[0-9]|2[0-3])[a-c]?$", re.IGNORECASE)
 
@@ -439,6 +439,131 @@ def is_amount_word(text: str) -> bool:
     if not AMOUNT_RE.match(text):
         return False
     return text.startswith("(") == text.endswith(")")
+
+
+# A number in a shape that isn't clearly one amount: "1,234-", "<1,234>", "1.234,00",
+# "(1,234", "1,234CR", "Z1,234". Never read as a value, always reported.
+_ODD_NUMBER_RE = re.compile(
+    r"^[(<\[$+=~\-\u2010-\u2015\u2212*#]*\.?\d[\d,.]*[)>\]*#+\-\u2010-\u2015\u2212]*(?:CR|DR)?$", re.IGNORECASE)
+_THOUSANDS_RE = re.compile(r"\d,\d{3}")
+
+
+def is_number_word(text: str) -> bool:
+    """An amount, or anything else that looks like a number someone should see."""
+    text = text.strip()
+    if not is_amount_word(text):
+        text = text.replace(" ", "")      # "- 500", see join_split_parentheses
+    return is_amount_word(text) or bool(_ODD_NUMBER_RE.match(text) or _THOUSANDS_RE.search(text))
+
+
+# Words that say the amount is on another page: "See Stmt 24".
+_REFERENCE_WORDS = frozenset({
+    "stmt", "stmts", "statement", "statements", "attached", "attachment", "attachments", "various", "footnote",
+    "footnotes", "ref", "reference"})
+_BEFORE_A_REFERENCE_NUMBER = _REFERENCE_WORDS | {
+    "see", "st", "sch", "schedule", "note", "notes", "exhibit", "page", "pg", "no", "line", "form", "#"}
+
+
+def _plain(word: dict) -> str:
+    return word["text"].lower().strip("*.,:;()")
+
+
+def is_reference_word(word: dict) -> bool:
+    return re.sub(r"[#\d]+$", "", _plain(word)) in _REFERENCE_WORDS      # also "Stmt24"
+
+
+def form_text_ids(printed_words: list) -> set:
+    """id(word) of the form's own sentences about statements, which are not answers."""
+    return {id(w) for phrase in ("See attached statement for additional information",
+                                 "*See attached statement for additional information", "attach statement",
+                                 "See separate instructions", "See instructions")
+            for bbox in find_all_label_positions(printed_words, phrase) for w in bbox["words"]}
+
+
+def reference_text(printed_words: list, word: dict, label_ids) -> str:
+    """The words around a reference word on its line: "See Stmt 24"."""
+    line = sorted((v for v in printed_words if id(v) not in label_ids and abs(_doctop(v) - _doctop(word)) < 3),
+                  key=lambda v: v["x0"])
+    at = next(i for i, v in enumerate(line) if v is word)
+    first = last = at
+    while first and line[first]["x0"] - line[first - 1]["x1"] <= _WORD_SPACE:
+        first -= 1
+    while last + 1 < len(line) and line[last + 1]["x0"] - line[last]["x1"] <= _WORD_SPACE:
+        last += 1
+    return " ".join(v["text"] for v in line[first:last + 1])
+
+
+_STATEMENT_NUMBER_RE = re.compile(r"^(?:[-\u2013] ?)?#?\d+[A-Za-z]?[.,;]*(?: ?[-\u2013])?$")
+_LIST_WORDS = frozenset({"&", "and", ",", "-", "to", "thru", "through", "or", "/", "+"})
+_BOX_WIDTH = 150.0       # a box's amount is at most this far right of its text
+
+
+def reference_number_ids(printed_words: list, label_ids) -> set:
+    """id(word) of numbers that name a statement: "See Stmt 24", "Stmts 3, 24 & 26",
+    "24 STMT", or a bare number under "See Statement" in the same box."""
+    def names_a_statement(w, line):
+        """Going left from w over other numbers and "and": is there a reference word?"""
+        x, first = w["x0"], True
+        for v in sorted((v for v in line if v["x1"] <= w["x0"] + 1), key=lambda v: -v["x1"]):
+            if id(v) in label_ids:
+                return False
+            if _plain(v) in _BEFORE_A_REFERENCE_NUMBER or v["text"] == "#" or is_reference_word(v):
+                return bare or first and x - v["x1"] <= _WORD_SPACE
+            if not bare or not (v["text"].lower() in _LIST_WORDS or _STATEMENT_NUMBER_RE.match(v["text"])):
+                return False
+            x, first = v["x0"], False
+        return False
+
+    found = set()
+    others = [w for w in printed_words if id(w) not in label_ids]
+    for w in others:
+        bare = _STATEMENT_NUMBER_RE.match(w["text"]) is not None
+        if not bare and not is_number_word(w["text"]):
+            continue
+        line = [v for v in printed_words if v is not w and abs(_doctop(v) - _doctop(w)) < 3]
+        after = min((v for v in line if v["x0"] >= w["x1"] - 1), key=lambda v: v["x0"], default=None)
+        if names_a_statement(w, line):
+            found.add(id(w))
+        elif not bare:
+            continue
+        elif (after is not None and id(after) not in label_ids and is_reference_word(after)
+              and after["x0"] - w["x1"] <= _MAX_WORD_GAP):
+            found.add(id(w))
+        elif any(is_reference_word(v) and 3 <= _doctop(w) - _doctop(v) <= 15
+                 and v["x0"] - 60 <= w["x0"] <= v["x0"] + _BOX_WIDTH for v in others) and not any(
+                (abs(v["x0"] - w["x1"]) <= _MAX_WORD_GAP or abs(w["x0"] - v["x1"]) <= _MAX_WORD_GAP)
+                and not _STATEMENT_NUMBER_RE.match(v["text"]) for v in line):
+            found.add(id(w))
+    return found
+
+
+def join_split_parentheses(words: list) -> list:
+    """"( 1,234 )" printed as three words becomes one, so the minus sign isn't lost.
+    A lone "(", ")" or "-" touching an amount makes it an unusual number instead."""
+    result, dropped = list(words), set()
+    for i, w in enumerate(words):
+        if "form_field" in w or not is_amount_word(w["text"]) or w["text"].startswith("("):
+            continue
+        line = [v for v in words if v is not w and "form_field" not in v and abs(_doctop(v) - _doctop(w)) < 3]
+        before = max((v for v in line if v["x1"] <= w["x0"] + 1), key=lambda v: v["x1"], default=None)
+        after = min((v for v in line if v["x0"] >= w["x1"] - 1), key=lambda v: v["x0"], default=None)
+        opens = before is not None and before["text"] == "(" and w["x0"] - before["x1"] <= _MAX_WORD_GAP
+        closes = after is not None and after["text"] == ")" and after["x0"] - w["x1"] <= _MAX_WORD_GAP
+        minus = "-\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+        if opens and closes:
+            pieces, text = [before, after], f"({w['text']})"
+        elif opens:
+            pieces, text = [before], f"({w['text']}"
+        elif before is not None and before["text"] in tuple(minus) and w["x0"] - before["x1"] <= _WORD_SPACE:
+            pieces, text = [before], f"{before['text']} {w['text']}"
+        elif after is not None and after["text"] in tuple(minus) and after["x0"] - w["x1"] <= _WORD_SPACE:
+            pieces, text = [after], f"{w['text']} {after['text']}"
+        else:
+            continue
+        dropped |= {id(p) for p in pieces}
+        result[i] = {**w, "text": text, "x0": min(w["x0"], *(p["x0"] for p in pieces)),
+                     "x1": max(w["x1"], *(p["x1"] for p in pieces))}
+    return [w for w in result if id(w) not in dropped]
 
 
 def form_line_amount(texts: list) -> str:
@@ -528,8 +653,11 @@ def _is_page_number(word: dict, printed_words: list) -> bool:
 
 
 def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: dict,
-                           right_limit: float, own_number: str, label_ids) -> list:
-    """Those of a box's placed words that may be a box number after all.
+                           right_limit: float, own_number: str, label_ids,
+                           reference_ids=frozenset()) -> list:
+    """Those of a box's placed words that may be a box or statement number after all.
+
+    reference_ids: see reference_number_ids; those are always doubtful.
 
     A bare 1-23 is doubtful when:
     - text follows it further along the same line;
@@ -549,7 +677,7 @@ def doubtful_small_numbers(amount_words: list, printed_words: list, label_bbox: 
 
     return [
         w for w in amount_words
-        if "form_field" not in w and _is_small_number(w["text"]) and (
+        if id(w) in reference_ids or "form_field" not in w and _is_small_number(w["text"]) and (
             (w["text"] == own_number and not own_number_seen)
             or _is_page_number(w, printed_words)
             or follows_text(w)
@@ -644,7 +772,7 @@ def _row_mid(label_bbox: dict) -> float:
 
 
 def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
-                  limits: dict | None = None) -> tuple:
+                  limits: dict | None = None, accepts=None) -> tuple:
     """Give every amount word to at most one label.
 
     Returns ({field_key: [words]}, {field_key: [unclear words]}).
@@ -660,7 +788,9 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     Words typed into a form field are placed whatever they say, so the caller
     can flag text that isn't an amount. Box numbers must be in
     exclude_word_ids: a bare 1-23 inside a label's area otherwise counts as an
-    amount."""
+    amount. accepts: which printed words to place; by default every number, also
+    those in a shape that can't be read, so that the caller can report them."""
+    accepts = accepts or (lambda w: is_number_word(w["text"]))
     labels = {k: bb for k, bb in label_bboxes.items() if bb is not None}
     limits = limits if limits is not None else column_right_limits(words, labels)
     rows = {k: _row_mid(bb) for k, bb in labels.items() if k.startswith(_ROW_PREFIXES)}
@@ -669,7 +799,7 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
     for w in words:
         if id(w) in exclude_word_ids:
             continue
-        if "form_field" not in w and not is_amount_word(w["text"]):
+        if "form_field" not in w and not accepts(w):
             continue
         w_mid = _mid(w)
         same_line, above, on_row, near_row = [], [], [], []
@@ -709,7 +839,7 @@ def _amounts_without_code(line: str) -> list:
     """Amounts on a line that has no code. A bare 1-23 counts only at the start of
     the line, so "Page 1 of 2" is not one but "5 STMT" is."""
     return [t for i, t in enumerate(line.split())
-            if is_amount_word(t) and not (i and _is_small_number(t) and _has_letter(line))]
+            if is_number_word(t) and not (i and _is_small_number(t) and _has_letter(line))]
 
 
 def drop_page_numbers(section_words: list, label_bbox: dict, printed_words: list) -> list:
@@ -733,17 +863,207 @@ def drop_page_numbers(section_words: list, label_bbox: dict, printed_words: list
     return kept
 
 
-def extract_multi_code_section(section_words: list) -> tuple:
+def _code_line_amount(value: str, rest: str) -> bool:
+    """Is what follows the code one clear amount? Not when it is two numbers, or a
+    bare number with text behind it ("5 STMT")."""
+    numbers = [t for t in value.split() if any(c.isdigit() for c in t)]
+    if len(numbers) != 1:
+        return False
+    # "500-" is how some software prints a negative; it is shown as printed.
+    if not form_line_amount(re.sub(r"(?<=\d)-$", "", value).split()):
+        return False
+    if rest and value and not value[-1].isspace():
+        return False      # something is stuck to the number: "1,234*", "1,234CR"
+    # Another number, code or statement reference behind it must not be lost.
+    words = rest.split()
+    if any(any(c.isdigit() for c in t) or _CODE_RE.match(t) or is_reference_word({"text": t}) for t in words):
+        return False
+    return not words or not numbers[0].isdigit()
+
+
+_CODE_RE = re.compile(r"^[A-Z]{1,2}\*?$")
+_GLUED_CODE_RE = re.compile(r"^[A-Z]{1,2}\*?\$?\d{3,}(?:\.\d\d)?$")      # "A5000"
+_ROW_TOLERANCE = 3.5     # words whose tops differ less are on one printed row
+
+
+def _rows(words: list) -> list:
+    """The words' printed rows, each from left to right."""
+    rows = []
+    for w in sorted(words, key=_doctop):
+        if rows and _doctop(w) - _doctop(rows[-1][0]) < _ROW_TOLERANCE:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+    return [sorted(row, key=lambda w: w["x0"]) for row in rows]
+
+
+def _code_lines(section_words: list) -> list:
+    """The lines of a multi-code box, as lists of words. An amount printed slightly
+    above or below its code belongs to it, but only while there is one code and one
+    amount: rows printed close together are split again."""
+    lines, chain = [], []
+    for w in sorted(section_words, key=lambda w: (round(w["top"]), w["x0"])) + [None]:
+        if w is not None and (not chain or abs(w["top"] - chain[-1]["top"]) < 8):
+            chain.append(w)
+            continue
+        if sum(is_number_word(v["text"]) for v in chain) > 1 or sum(
+                bool(_CODE_RE.match(v["text"])) for v in chain) > 1:
+            lines += _rows(chain)
+        elif chain:
+            lines.append(chain)
+        chain = [w]
+    return lines
+
+
+_FOOTER_TOP = 740.0      # only the last half inch or so of a letter page is a footer
+
+
+def _without_form_numbers(line: list) -> list:
+    """A line of a multi-code box without the numbers that aren't amounts: all of
+    them in a footer such as "Drake Software 2024", and "1231" in "Section 1231 gain"."""
+    if "form_field" in line[0] or not _has_letter(line[0]["text"]) or _CODE_RE.match(line[0]["text"]):
+        return line
+    numbers = [w for w in line if is_number_word(w["text"])]
+    if numbers and line[0]["top"] >= _FOOTER_TOP and all(_is_form_text_number(w, line) for w in numbers):
+        return []
+    return [w for i, w in enumerate(line) if not (
+        i and re.fullmatch(r"\d{3,4}[.,:]?", w["text"]) and _plain(line[i - 1]) in ("section", "sec", "form")
+        and w["x0"] - line[i - 1]["x1"] <= _WORD_SPACE)]
+
+
+def _is_code_reference(line: str) -> bool:
+    """"Z STMT", "Z* See attached", or "STMT" alone: the amount is somewhere else."""
+    words = [{"text": t} for t in line.split()]
+    if words and _CODE_RE.match(words[0]["text"]) and len(words) > 1:
+        words = words[1:]
+    return bool(words) and (is_reference_word(words[0]) or (
+        _plain(words[0]) == "see" and any(is_reference_word(w) for w in words[1:])))
+
+
+def extract_multi_code_section(section_words: list, unread: list | None = None) -> tuple:
     """Like extract_multi_code_pairs, but also returns amounts found on a line
-    with no code letter (so they can be flagged instead of silently lost)."""
-    pairs, orphans = [], []
-    for line in _words_to_lines(section_words):
-        match = _MULTI_CODE_RE.match(line.strip())
-        if match:
+    with no code letter (so they can be flagged instead of silently lost).
+
+    unread: a list that receives the printed lines that have a code or a statement
+    reference but not one clear amount."""
+    pairs, orphans, unclear, lone_codes = [], [], [], []
+    lines = [_without_form_numbers(words) for words in _code_lines(section_words)]
+    texts = [" ".join(w["text"] for w in words).strip() for words in lines if words]
+    for line in texts:
+        match = _MULTI_CODE_RE.match(line)
+        if match and _code_line_amount(match.group(2), line[match.end():]):
             pairs.append({"code": match.group(1), "value": match.group(2).strip()})
+        elif match and any(c.isdigit() for c in match.group(2)) or _is_code_reference(line) or (
+                _CODE_RE.match(line.split()[0]) and _amounts_without_code(line)) or any(
+                _GLUED_CODE_RE.match(t) for t in line.split()):
+            unclear.append(line)
+        elif _CODE_RE.match(line):
+            lone_codes.append(line)
         else:
             orphans.extend(_amounts_without_code(line))
+    # A code without an amount or an amount without a code can mean that the amounts
+    # are printed a line higher or lower than their codes. Then no pair is certain.
+    if pairs and (lone_codes or orphans):
+        unclear = [t for t in texts if any(c.isdigit() for c in t) or t in lone_codes or t in unclear]
+        pairs, orphans = [], []
+    if unread is not None:
+        unread.extend(unclear)
     return pairs, orphans
+
+
+# ---------------------------------------------------------------------------
+# Numbers that ended up in no box. Every one is reported with its place on the
+# form, so that a blank box never hides an amount.
+# ---------------------------------------------------------------------------
+
+_FORM_NUMBER_BEFORE = frozenset({
+    "form", "section", "sections", "sec", "§", "cat", "schedule", "rev", "version", "omb"})
+# Words that come before a number that isn't money, such as a software's own footer.
+_NOT_MONEY_RE = re.compile(
+    r"^(?:client|partner|investor|account|acct|id|copy|k-1|ver|version|v|v?\d+(?:\.\d+)+)[.:#]*$", re.IGNORECASE)
+_NEAR_BOX = 60.0      # a number this far below a box's label is reported with that box
+
+
+def _is_form_text_number(word: dict, printed_words: list) -> bool:
+    """A number in a sentence of the form or in a footer: "Form 1065", "Page 1 of 2",
+    "Drake Software 2024", "28 %"."""
+    line = [v for v in printed_words if v is not word and abs(_doctop(v) - _doctop(word)) < 3]
+    before = [v for v in line if -1 <= word["x0"] - v["x1"] <= _WORD_SPACE]
+    after = [v for v in line if -1 <= v["x0"] - word["x1"] <= _WORD_SPACE]
+    if any(v["text"] == "%" for v in line if -1 <= v["x0"] - word["x1"] <= 12):
+        return True
+    # An amount can follow such words too: "UBIA of 1,500,000", "Total of 5000".
+    if re.fullmatch(r"\d{1,3}[).,]*", word["text"]) and any(
+            _plain(v) == "page" or _plain(v) == "of" and any(
+                re.fullmatch(r"#?\d{1,3}", u["text"]) and -1 <= v["x0"] - u["x1"] <= _WORD_SPACE for u in line)
+            for v in before):
+        return True
+    if re.fullmatch(r"\d{1,4}[).,]*", word["text"]) and any(_plain(v) in _FORM_NUMBER_BEFORE for v in before):
+        return True
+    if re.fullmatch(r"20[1-3]\d[.,]?", word["text"]):
+        return any(_has_letter(v["text"]) or v["text"].endswith(")") for v in before + after)
+    return _is_page_number(word, printed_words)
+
+
+def stray_numbers(printed_words: list, claimed_ids: set, label_bboxes: dict, limits: dict,
+                  box_numbers: list) -> list:
+    """Printed numbers in Part III and Items K to N that no box has read or flagged,
+    as (text, field_key or None, place). field_key is the box just above, if near."""
+    boxes = {k: bb for k, bb in label_bboxes.items() if k.startswith("box_")}
+    rows = {k: bb for k, bb in label_bboxes.items() if k.startswith(_ROW_PREFIXES)}
+    part3_left = min((bb["x0"] for bb in boxes.values()), default=float("inf")) - _BOX_NUMBER_GAP
+    part3_top = min((_doctop(bb) for bb in boxes.values()), default=float("inf")) - 15
+    money_top = min((_doctop(bb) for bb in rows.values()), default=float("inf")) - 25
+    # Below the form's own last line there is only what the software prints there.
+    form_end = min((_doctop(bb) - 3 for bb in find_all_label_positions(
+        printed_words, "For Paperwork Reduction Act Notice")), default=float("inf"))
+    known_numbers = {id(n) for bb in boxes.values()
+                     if (n := _box_number_before(printed_words, bb)) is not None}
+
+    # Headings a number can be under: (middle, left, right limit, field key, description).
+    headings = [(_mid(bb), bb["x0"] - _BOX_NUMBER_GAP - 5, limits[k], k, "") for k, bb in label_bboxes.items()
+                if k in boxes or k in rows]
+    for n in box_numbers:
+        if id(n) in known_numbers:
+            continue
+        text = sorted((v for v in printed_words if v["x0"] >= n["x0"] and abs(_doctop(v) - _doctop(n)) < 3),
+                      key=lambda v: v["x0"])
+        right = min((bb["x0"] - _BOX_NUMBER_GAP for bb in boxes.values() if bb["x0"] > n["x1"] + 30),
+                    default=float("inf"))
+        words = [v["text"] for v in text if v["x0"] < right][:5]
+        headings.append((_mid(n), n["x0"] - 5, right, None, f'under "{" ".join(words)}"'))
+    for bbox in find_all_label_positions(printed_words, "Net Unrecognized Section 704(c)"):
+        headings.append((_mid(bbox), 0.0, part3_left, None, "in Item N"))
+
+    found = []
+    for w in printed_words:
+        if id(w) in claimed_ids or not is_number_word(w["text"]):
+            continue
+        if _doctop(w) >= form_end > money_top:
+            continue
+        middle = _center_x(w)
+        in_part3 = middle >= part3_left and _doctop(w) >= part3_top
+        if not in_part3 and _doctop(w) < money_top or _is_form_text_number(w, printed_words):
+            continue
+        labelled = re.fullmatch(r"#?\d+(?:\.\d)?", w["text"]) and (w["text"][0] == "#" or any(
+            _NOT_MONEY_RE.match(v["text"]) and -1 <= w["x0"] - v["x1"] <= _WORD_SPACE
+            and abs(_doctop(v) - _doctop(w)) < 3 for v in printed_words))
+        above = [h for h in headings if h[0] <= _mid(w) + _SAME_LINE_TOLERANCE and h[1] <= middle < h[2]]
+        if not above:
+            found.append((w["text"], None, "in Part III" if in_part3 else "in the lower left of the form"))
+            continue
+        mid, _, _, key, place = max(above, key=lambda h: h[0])
+        near = _mid(w) - mid <= _NEAR_BOX
+        if labelled and not near:
+            continue      # "Client 10234", "K-1 #12"
+        found.append((w["text"], key if near else None, place or f"below {_box_name(key)}"))
+    return found
+
+
+def _box_name(key: str) -> str:
+    if key.startswith("box_"):
+        return f"Box {key.removeprefix('box_')}"
+    return f"\"{FIELD_MAP[key]['label']}\""
 
 
 def unclaimed_form_amounts(all_words: list, claimed_ids: set, label_bboxes: dict,

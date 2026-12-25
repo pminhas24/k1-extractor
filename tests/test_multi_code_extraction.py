@@ -7,7 +7,7 @@ import pytest
 from extractor.orchestrator import extract_k1
 from extractor.field_map import FIELD_MAP
 from extractor.models import FieldValue
-from tests.conftest import make_word
+from tests.conftest import form_top, make_word
 
 MULTI_CODE_BOXES = ["box_11", "box_13", "box_14", "box_15", "box_17", "box_18", "box_19"]
 
@@ -31,7 +31,7 @@ def _label_words(label, top):
 
 def _extract(words):
     mock_pdf = MagicMock()
-    mock_pdf.pages = [_make_mock_page(words)]
+    mock_pdf.pages = [_make_mock_page(form_top() + words)]
     with patch("extractor.orchestrator.pdfplumber") as mock_plumber:
         mock_plumber.open.return_value.__enter__.return_value = mock_pdf
         return extract_k1("fake.pdf")

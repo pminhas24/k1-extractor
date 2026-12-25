@@ -2,9 +2,7 @@ import io
 import os
 import re
 import sys
-import shutil
 import uuid
-import tempfile
 import threading
 import webbrowser
 
@@ -12,6 +10,9 @@ from flask import (
     Flask, request, jsonify, session, send_file, render_template
 )
 from werkzeug.utils import secure_filename
+
+import client_files
+from version import VERSION
 from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
@@ -38,9 +39,41 @@ _IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "
 _sessions: dict = {}
 
 
+@app.before_request
+def _refuse_other_sites():
+    """Answer only requests made to this computer's own address, and changes only
+    from the app's own page. Without this, a website open in the same browser could
+    reach the app: by pointing its own name at 127.0.0.1, or by posting to it.
+
+    SERVER_PORT is the port the server listens on, not something the request says."""
+    port = request.environ.get("SERVER_PORT", "")
+    host = request.environ.get("HTTP_HOST", "").lower()
+    if host not in (f"127.0.0.1:{port}", f"localhost:{port}") and not (
+            port == "80" and host in ("127.0.0.1", "localhost")):
+        return "This address is not allowed. Open the address shown in the app's window.", 403
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            allowed = origin.lower() in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+        else:
+            # Browsers send Origin with every POST. Programs that aren't browsers
+            # may leave it out; a browser that did would still say where it came from.
+            allowed = request.headers.get("Sec-Fetch-Site") in (None, "same-origin")
+        if not allowed:
+            return "This request did not come from the app's own page.", 403
+
+
+@app.after_request
+def _keep_out_of_browser_cache(response):
+    """Pages, values and exports hold client data: the browser must not store them."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def _cleanup_uploads(data: dict) -> None:
+    """Delete the uploaded PDFs that were not read (the others are already gone)."""
     for upload in data.get("uploads", {}).values():
-        shutil.rmtree(os.path.dirname(upload["path"]), ignore_errors=True)
+        client_files.delete_folder(os.path.dirname(upload["path"]), wait=0)
 
 
 def _get_session() -> dict:
@@ -117,7 +150,7 @@ def _dict_to_result(d: dict):
 
 @app.route("/")
 def index():
-    return render_template("index.html", field_options=field_options(),
+    return render_template("index.html", version=VERSION, field_options=field_options(),
                            groups=[{"id": gid, "title": title} for gid, title, _ in GROUPS])
 
 
@@ -139,13 +172,16 @@ def upload():
     file_ids = []
     for f in request.files.getlist("files"):
         fid = str(uuid.uuid4())
-        tmp_dir = tempfile.mkdtemp()
+        tmp_dir = client_files.new_folder()
         safe_name = secure_filename(f.filename) or "upload.pdf"
-        path = os.path.join(tmp_dir, safe_name)
-        f.save(path)
+        # A short fixed name: Windows limits the length of a path, and the client's
+        # name has no business in the temp folder.
+        path = os.path.join(tmp_dir, "k1.pdf")
         # The name the user knows the file by: safe_name can differ from it.
         label = re.split(r"[\\/]", f.filename or "")[-1] or safe_name
+        # Listed before it is written, so a failed upload is cleaned up too.
         data["uploads"][fid] = {"path": path, "name": safe_name, "label": label}
+        f.save(path)
         data["status"][fid] = "pending"
         file_ids.append(fid)
     return jsonify({"file_ids": file_ids})
@@ -154,16 +190,28 @@ def upload():
 @app.route("/extract", methods=["POST"])
 def extract():
     data = _get_session()
-    if not request.json:
+    body = request.json
+    if not body:
         return jsonify({"error": "JSON body required"}), 400
-    file_ids = request.json.get("file_ids", [])
+    file_ids = body.get("file_ids", []) if isinstance(body, dict) else None
+    if not isinstance(file_ids, list) or not all(isinstance(fid, str) for fid in file_ids):
+        return jsonify({"error": "file_ids must be a list of ids"}), 400
+    # Each PDF is read once: it is deleted right afterwards.
+    to_read = []
+    for fid in file_ids:
+        upload_info = data["uploads"].get(fid)
+        if upload_info and not upload_info.get("read"):
+            upload_info["read"] = True
+            to_read.append((fid, upload_info))
+
+    def _still_wanted(fid, upload_info):
+        # Start over can come while a PDF is being read.
+        return data["uploads"].get(fid) is upload_info
 
     def _run():
-        for fid in file_ids:
-            upload_info = data["uploads"].get(fid)
-            if not upload_info:
-                continue
-            data["status"][fid] = "extracting"
+        for fid, upload_info in to_read:
+            if _still_wanted(fid, upload_info):
+                data["status"][fid] = "extracting"
             try:
                 # One PDF can hold several K-1s; store one result per partner.
                 # A single-partner file keeps its upload fid as the result key;
@@ -174,24 +222,28 @@ def extract():
                     [fid] if len(results) == 1
                     else [f"{fid}:{i + 1}" for i in range(len(results))]
                 )
-                for rid, result in zip(result_ids, results):
-                    data["results"][rid] = _result_to_dict(result)
+                found = {rid: _result_to_dict(result) for rid, result in zip(result_ids, results)}
                 if any(r.errors for r in results):
-                    data["status"][fid] = "error"
+                    status = "error"
                 elif any(r.warnings for r in results):
-                    data["status"][fid] = "warning"
+                    status = "warning"
                 else:
-                    data["status"][fid] = "done"
+                    status = "done"
             except Exception as exc:
-                data["status"][fid] = "error"
-                data["results"][fid] = {
+                status = "error"
+                found = {fid: {
                     "source_file": upload_info["path"],
                     "partner_name": "", "partner_ein": "",
                     "partnership_name": "", "partnership_ein": "",
                     "tax_year": "unknown", "vendor": "unknown",
                     "fields": {}, "warnings": [],
                     "errors": [str(exc)],
-                }
+                }}
+            finally:
+                client_files.delete_folder(os.path.dirname(upload_info["path"]))
+            if _still_wanted(fid, upload_info):
+                data["results"].update(found)
+                data["status"][fid] = status
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
@@ -246,6 +298,7 @@ def edit():
 
     fv = result["fields"][field_key]
     code = body.get("code")
+    changes_listed_code = False
     if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
         # The box's label wasn't found on the PDF, so it has no list of codes yet.
         fv = result["fields"][field_key] = []
@@ -260,6 +313,9 @@ def edit():
                 return jsonify({"error": "unknown occurrence of this code"}), 404
             same_code[occurrence]["value"] = new_value
             same_code[occurrence]["corrected"] = True
+            changes_listed_code = True
+        elif not str(new_value).strip():
+            return jsonify({"error": "a new code needs an amount"}), 400
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
     else:
@@ -271,10 +327,12 @@ def edit():
 
     # A value corrected by hand has been checked by a person, so its own
     # warnings (Item G unreadable, low confidence, more than one amount, ...)
-    # no longer apply. Other fields' warnings stay.
+    # no longer apply. Other fields' warnings stay. So does a warning about an amount
+    # without a code when a different code, already listed, was changed: that amount
+    # is still missing until it is added.
     result["warnings"] = [
         w for w in result.get("warnings", [])
-        if not (w.startswith(f"{field_key}:")
+        if not (w.startswith(f"{field_key}:") and not changes_listed_code
                 or w == f"low_confidence: {field_key}"
                 or w.startswith(f"not_found: {field_key} "))
     ]
@@ -338,8 +396,14 @@ if __name__ == "__main__":
     port = _find_free_port(5000)
     url = f"http://127.0.0.1:{port}"
     print(f"K-1 Extractor starting at {url}")
+    print(f"Version {VERSION}")
     print("Your browser will open automatically. Close this window to stop the app.")
     threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    # Also clears the PDFs an earlier run left behind if it was cut short.
+    client_files.start_run(own_temp=True)
     # use_reloader=False: the reloader re-execs sys.executable, which doesn't work
     # inside a PyInstaller onefile bundle and isn't needed for a packaged app anyway.
-    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
+    try:
+        app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
+    finally:
+        client_files.end_run()

@@ -90,7 +90,7 @@ def _note(warning: str) -> dict:
         return {"field": prefix, "group": None, "message": _sentence(text)}
     if prefix == "capital_account":
         return {"field": None, "group": "capital", "message": _sentence(text)}
-    if prefix == "form_fields":
+    if prefix in ("form_fields", "pages", "unplaced", "scan"):
         return {"field": None, "group": None, "message": _sentence(text)}
     return {"field": None, "group": None, "message": _sentence(warning)}
 
@@ -104,7 +104,8 @@ def review_notes(warnings: list, fields: dict) -> list:
     values = {key: [v if isinstance(v, dict) else vars(v) for v in (fv if isinstance(fv, list) else [fv])]
               for key, fv in fields.items()}
     notes = []
-    if fields and not any(v["value"] for vs in values.values() for v in vs):
+    if fields and not any(v["value"] for vs in values.values() for v in vs) and not any(
+            w.startswith(("scan:", "pages:")) for w in warnings):
         # A scan or another document comes back as a K-1 with nothing in it.
         notes.append({"field": None, "group": None, "message": _NOTHING_READ})
     for warning in warnings:

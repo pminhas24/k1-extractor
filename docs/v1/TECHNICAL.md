@@ -25,6 +25,8 @@ Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy
 k1-extractor/
 ├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
 ├── form_labels.py                 What people see: form names, sections, plain-English warnings
+├── client_files.py                Temp folder for uploads: deletes each PDF after reading, leftovers at startup
+├── version.py                     The version shown in the app
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
 ├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
 ├── requirements.txt               Pinned dependencies: flask, pdfplumber, openpyxl, pytest
@@ -39,7 +41,7 @@ k1-extractor/
 │   ├── models.py                  Dataclasses: FieldValue, MultiCodeField, ExtractionResult
 │   ├── field_map.py               Master field definitions: IRS label text, display name, search direction, section
 │   ├── fingerprint.py             Pass 1: detects vendor software and tax year from first-page text
-│   ├── page_grouper.py            Pass 2: groups PDF pages into partner units (main + continuation pages)
+│   ├── page_grouper.py            Pass 2: tells K-1 form pages from attachments, one group per partner
 │   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
 │   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
 │   ├── identity.py                Item B/E/F areas, SSN/EIN shapes, address detection
@@ -113,9 +115,9 @@ Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call pr
 **Purpose:** Identify the tax preparation software that generated the PDF, and the tax year the K-1 covers. Both drive decisions later in the pipeline.
 
 **How it works:**
-- All words from the first page are joined into a single string.
+- All words from the K-1's own form page are joined into a single string (not the first page of the PDF, which can be a cover letter with another date).
 - `detect_vendor()` scans for vendor-specific signature strings: `"Drake Software"` / `"Drake Tax"`, `"UltraTax CS"`, `"ProConnect"`, `"Lacerte"`, `"GoSystem Tax RS"`. First match wins; falls back to `"generic"`.
-- `detect_tax_year()` applies `\b(20\d{2})\b` to find the first 4-digit year on page 1. Falls back to `"unknown"`.
+- `detect_tax_year()` applies `\b(20\d{2})\b` to find the first 4-digit year on that page. Falls back to `"unknown"`.
 
 **Output:** `vendor` string and `tax_year` string, both stored in `ExtractionResult`.
 
@@ -123,18 +125,22 @@ Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call pr
 
 #### Pass 2 — Multi-Page Grouping (`extractor/page_grouper.py`)
 
-**Purpose:** A single K-1 package can span multiple PDF pages. Pass 2 identifies which pages belong to a single partner so the extractor reads all of them as one unit.
+**Purpose:** Tell the first page of each K-1 from everything that comes with it: attachments, statements, instructions, cover letters. All of those can say "Schedule K-1 (Form 1065)", so the title alone proves nothing.
 
-**K-1 header detection:** `is_k1_header_page()` counts how many of `["Schedule K-1", "Form 1065", "K-1"]` appear in the page text. Two or more hits = K-1 main page. This threshold avoids false positives on continuation pages that may mention the form name in a header row.
+**`page_kind()`** looks for what only the form prints:
 
-**Grouping algorithm (`group_pages()`):**
-- Iterates pages in document order.
-- When a K-1 header page is found, a new `PageGroup` starts (its `main_page_index` is set).
-- When a non-header page is encountered, it is appended to the current group's `continuation_page_indices`.
-- If the PDF starts with a non-header page (edge case), a placeholder group is created with that page as the main index.
-- At end-of-file the last group is appended.
+| Result | Evidence |
+|---|---|
+| `FORM` | At least 5 lettered items (A, B, E, F, ...) and 8 numbered boxes; or the title, "Final K-1", items A, B, E and F and a box, with no attachment word ("Statement", "STMT", ...) in the heading |
+| `UNCLEAR` | Some of that, but not enough: 3 lettered items, or the title with 2 items or 5 box labels |
+| `OTHER` | Anything else |
 
-**Output:** A list of `PageGroup` named tuples. Each has `main_page_index`, `continuation_page_indices`, `partner_ein`, and `partner_name` (the latter two are rough pass-1-style extractions, not the precise field extraction values — they are used only by the grouper for association logic).
+**`group_pages()`** puts every page in exactly one `PageGroup`:
+- Only a `FORM` page starts a partner. Pages after it belong to that partner; pages before the first one go to the first partner.
+- An `UNCLEAR` page never starts a partner. A warning names the page.
+- With no `FORM` page at all there is one group. Nothing is read, and the warning names the `UNCLEAR` page that comes closest, if any.
+
+**Values come from the form page only.** Attachments repeat the form's labels with other amounts, and Box 20's section has no box after it to stop at. The other pages are named in a `pages:` warning, so no page disappears without a word.
 
 **Multi-partner PDFs are supported.** The orchestrator extracts every group, and each partner's fields are read only from that partner's own pages (no cross-partner label bleed). In the app, a single-partner file keeps its upload id as the result key; a multi-partner file gets `fid:1`, `fid:2`, … so each row can be edited on its own, and `/status` shows the worst status among that file's partners (error > warning > done).
 
@@ -286,7 +292,7 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 |---|---|---|---|
 | `GET /` | — | — | Renders `templates/index.html` |
 | `POST /reset` | — | — | Clears all session state (uploads, results, status, corrections); returns `{"ok": true}` |
-| `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to `tempfile.mkdtemp()` |
+| `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to its own folder (`client_files.new_folder()`) and deleted when its extraction ends |
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
 | `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated`, plus `notes` and `problems`: the warnings and errors in plain English |
@@ -342,11 +348,11 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 ## 6. Known Limitations
 
-**PDF type:** Works only on digitally generated PDFs (Drake, UltraTax, ProConnect, Lacerte, GoSystem). Scanned/image PDFs return blank fields because pdfplumber cannot extract text from images.
+**PDF type:** Works only on PDFs with real text. `extractor/scans.py` looks at each page's words and pictures and calls it text, a scan, a scan with recognised (OCR) text (invisible, or painted over by a large picture), ordinary text on a picture, or blank. A PDF with nothing to read returns one empty K-1 with the `scan:` warning "This looks like a scan. Enter it by hand.", which stays after edits. Scanned pages among others are named in a warning, blank pages are not. OCR text is read, with a warning to check every value.
 
 **Fillable PDFs:** Values in ordinary form fields are read. If the fields are damaged or only exist as an XFA form, the app warns and asks for a flattened copy (print to PDF) instead.
 
-**Temp files:** Each upload goes to its own `tempfile.mkdtemp()` directory. The previous batch's directories are removed on the next upload or Start Over, but the last batch stays in the OS temp folder after the app is closed.
+**Temp files:** `client_files.py` keeps each upload in this run's own temp folder, deletes it when its extraction ends, and clears folders of earlier runs at startup. See SECURITY.md, section 5. A PDF is read once; a second `/extract` for the same id does nothing.
 
 **Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something other than a widget, a drawn box, a check glyph or strokes inside the box, is reported as "could not be read reliably" rather than guessed.
 
@@ -356,11 +362,13 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Calibration coverage:** Coordinate bounds are vendor-agnostic (marked `"vendor": "generic"` in the output JSON). A label that appears at a different position in UltraTax vs. Drake may trigger false `low_confidence` warnings even when the value is correct. More calibration samples → more accurate bounds.
 
-**Multi-code continuation pages:** The multi-code extractor uses `doctop` (document-level y-coordinate) to slice words below the "Other information" label. This works correctly for multi-page PDFs. If the Box 20 section wraps across multiple continuation pages, all codes should still be found.
+**Attachments are not read.** Amounts that are only on a statement or continuation page (Box 20 details, for example) are not in the export. A warning names those pages.
 
-**Whole-dollar amounts from 1 to 23** with no comma can't be told apart from box numbers, so they are not read as amounts.
+**Whole-dollar amounts from 1 to 23** look like box numbers. They are read when their place makes it clear, and otherwise left blank with a warning.
 
-**Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on page 1. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
+**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. In a box with letter codes, one code without an amount or one amount without a code leaves the whole box blank with a warning, because the amounts may be printed a line off. Box 21 and Item N have no field in this app, so their amounts always give a warning.
+
+**Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on the K-1's form page. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
 
 ---
 

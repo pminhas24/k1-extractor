@@ -12,7 +12,7 @@ from extractor.field_extractor import find_label_position, find_value_right
 from extractor.orchestrator import extract_k1
 from extractor.models import FieldValue
 from excel.workbook_builder import build_workbook
-from tests.conftest import make_word
+from tests.conftest import form_top, make_word
 
 
 def test_find_value_right_returns_zero_not_empty():
@@ -34,7 +34,7 @@ def _make_mock_page(words):
 
 def _extract(words):
     mock_pdf = MagicMock()
-    mock_pdf.pages = [_make_mock_page(words)]
+    mock_pdf.pages = [_make_mock_page(form_top() + words)]
     with patch("extractor.orchestrator.pdfplumber") as mock_plumber:
         mock_plumber.open.return_value.__enter__.return_value = mock_pdf
         return extract_k1("fake.pdf")

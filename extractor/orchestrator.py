@@ -6,9 +6,10 @@ import pdfplumber
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from extractor.fingerprint import detect_vendor, detect_tax_year
-from extractor.page_grouper import group_pages
+from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
+from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
 from extractor.identity import find_tin, item_area_bottom, looks_like_address
 from extractor.field_extractor import (
     find_field_label,
@@ -25,6 +26,13 @@ from extractor.field_extractor import (
     box_number_tokens,
     beginning_column_words,
     doubtful_small_numbers,
+    form_text_ids,
+    is_amount_word,
+    is_reference_word,
+    join_split_parentheses,
+    reference_number_ids,
+    reference_text,
+    stray_numbers,
     drop_page_numbers,
     not_amount_numbers,
     unclaimed_form_amounts,
@@ -75,7 +83,10 @@ def _placed_amounts(words: list) -> tuple:
     amounts, unread = [], []
     for line in lines.values():
         texts = [w["text"] for w in line]
-        amount = form_line_amount(texts) if "form_field" in line[0] else texts[0]
+        if "form_field" in line[0]:
+            amount = form_line_amount(texts)
+        else:
+            amount = texts[0] if is_amount_word(texts[0]) else ""
         if amount:
             amounts.append(amount)
         else:
@@ -140,7 +151,8 @@ def _confidence(field_key: str, label_bbox: dict, bounds: dict | None, warnings:
     return confidence
 
 
-def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | None = None) -> tuple:
+def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | None = None,
+                    page_number: int = 1) -> tuple:
     """Run Pass 3 + Pass 4 over all words. Returns (fields_dict, warnings_list).
 
     checkboxes: optional checkbox evidence (extractor.checkboxes) for the same
@@ -148,6 +160,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     """
     fields = {}
     warnings = []
+    all_words = join_split_parentheses(all_words)
     # Labels and box numbers are printed on the page, never typed into a field.
     printed_words = [w for w in all_words if "form_field" not in w]
 
@@ -184,6 +197,14 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     placed, unclear = place_amounts(all_words, found_labels,
                            exclude_word_ids=structural_ids | mark_ids,
                            limits=right_limits)
+
+    # "See Stmt 24" names a page, not an amount.
+    form_sentences = form_text_ids(printed_words)
+    reference_ids = reference_number_ids(printed_words, structural_ids | form_sentences)
+    # "STMT" where an amount belongs: the box isn't empty, its amount is elsewhere.
+    references, _ = place_amounts(printed_words, found_labels, limits=right_limits,
+                                  exclude_word_ids=structural_ids | form_sentences,
+                                  accepts=is_reference_word)
 
     claimed_ids = set()     # words some box has read or flagged
     for field_key, field_def in FIELD_MAP.items():
@@ -223,7 +244,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 and bb.get("doctop", bb["top"]) > label_doctop
             ] + [
                 w.get("doctop", w["top"]) - 1 for w in box_numbers
-                if col_left <= w["x0"] < label_bbox["x0"]
+                if col_left <= w["x0"] <= label_bbox["x0"] + 2
                 and w.get("doctop", w["top"]) > label_doctop + 3
             ]
             section_end = min(later) if later else float("inf")
@@ -236,7 +257,9 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             if section_end == float("inf"):
                 section_words = drop_page_numbers(section_words, label_bbox, printed_words)
             claimed_ids.update(id(w) for w in section_words)
-            codes, orphans = extract_multi_code_section(section_words)
+            unread = []
+            codes, orphans = extract_multi_code_section(
+                [w for w in section_words if "form_field" in w or id(w) not in form_sentences], unread)
             fields[field_key] = [
                 MultiCodeField(code=c["code"], value=c["value"],
                                confidence=_confidence(field_key, label_bbox, bounds, warnings))
@@ -247,7 +270,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                     f"{field_key}: found {', '.join(orphans)} with no code letter. "
                     f"Check the PDF and add the code by hand."
                 )
-            unread = unread_form_lines(section_words)
+            unread += [line for line in unread_form_lines(section_words) if line not in unread]
             if unread:
                 warnings.append(
                     f"{field_key}: found \"{'; '.join(unread)}\", which is not a code with "
@@ -262,7 +285,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             box_words = placed.get(field_key, [])
             doubtful = doubtful_small_numbers(
                 box_words, printed_words, label_bbox, right_limits[field_key],
-                own_number=field_key.removeprefix("box_"), label_ids=structural_ids)
+                own_number=field_key.removeprefix("box_"), label_ids=structural_ids,
+                reference_ids=reference_ids)
             # An amount near a capital or liability row but not on its line
             # (or on two rows' lines at once) could be this row's or the next
             # one's: never guessed. Beside a clear amount of this row, a
@@ -285,8 +309,11 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 continue
             if doubtful and len(doubtful) == len(box_words):
                 fields[field_key] = FieldValue(value="", confidence="low")
+                refers = [reference_text(printed_words, references[field_key][0], structural_ids)] \
+                    if references.get(field_key) else []
+                numbers = [w["text"] for w in doubtful if not any(w["text"] in r.split() for r in refers)]
                 warnings.append(
-                    f"{field_key}: found {', '.join(w['text'] for w in doubtful)}, which could "
+                    f"{field_key}: found {', '.join(refers + numbers)}, which could "
                     f"be an amount, a box number or a statement number. Check the PDF "
                     f"and enter it by hand."
                 )
@@ -310,6 +337,13 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 warnings.append(
                     f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
                     f"clear amount. Check the PDF and enter it by hand."
+                )
+            elif not values and references.get(field_key):
+                fields[field_key] = FieldValue(value="", confidence="low")
+                warnings.append(
+                    f"{field_key}: found "
+                    f"\"{reference_text(printed_words, references[field_key][0], structural_ids)}\" instead "
+                    f"of an amount. Look up the amount on that page and enter it by hand."
                 )
             elif not values:
                 fields[field_key] = FieldValue(value="", confidence="not_found")
@@ -390,6 +424,24 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             f"boxes this app reads. Check the PDF; these amounts are not in the export."
         )
 
+    # The same for every number printed in Part III and Items K to N. The box above
+    # it is flagged, so the number is found from there and from its page.
+    # "See Stmt 24" needs no warning out here, but "no 5000" may be an amount.
+    statement_ids = {id(w) for w in printed_words if id(w) in reference_ids and any(
+        is_reference_word(v) and abs(v["top"] - w["top"]) < 16 for v in printed_words)}
+    for text, field_key, place in stray_numbers(
+            printed_words, claimed_ids | structural_ids | statement_ids | mark_ids,
+            found_labels, right_limits, box_numbers):
+        if field_key is None:
+            warnings.append(f"unplaced: found {text} on page {page_number}, {place}. This app doesn't read "
+                            f"that place, so it is not in the export. Check the PDF.")
+            continue
+        fv = fields.get(field_key)
+        if isinstance(fv, FieldValue) and fv.confidence == "not_found":
+            fields[field_key] = FieldValue(value="", confidence="low")
+        warnings.append(f"{field_key}: found {text} on page {page_number}, {place}, but not clearly in "
+                        f"any box. Check the PDF and enter it by hand if it belongs here.")
+
     # Identity fields should never come back not_found on a real K-1; flag it
     # rather than letting it look identical to a legitimately-blank box amount.
     for field_key in _REQUIRED_FIELDS:
@@ -400,25 +452,90 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     return fields, warnings
 
 
+def _page_list(indices: list) -> str:
+    """"Page 2", "Pages 2 and 3" or "Pages 2, 3 and 5"."""
+    numbers = [str(i + 1) for i in indices]
+    if len(numbers) == 1:
+        return f"Page {numbers[0]}"
+    return f"Pages {', '.join(numbers[:-1])} and {numbers[-1]}"
+
+
+LOOKS_LIKE_A_SCAN = "This looks like a scan. Enter it by hand."
+
+
+def _page_warnings(group, looks=None) -> list:
+    """What the reader must know about the pages no value was read from.
+
+    looks: what extractor.scans says about each page of the PDF."""
+    looks = looks or {}
+    warnings = []
+    title = "Schedule K-1 (Form 1065)"
+    pages = sorted([*group.leading_page_indices, group.main_page_index, *group.continuation_page_indices])
+    # No K-1 was found, but some pages are pictures: the K-1 may well be one of them.
+    pictures = [i for i in pages if looks.get(i) in (SCAN, RECOGNISED, PICTURE)]
+    if looks and group.kind != FORM and (pictures or all(looks[i] == BLANK for i in pages)):
+        text = f"scan: {LOOKS_LIKE_A_SCAN} Nothing was read from this PDF."
+        if any(looks[i] not in (SCAN, BLANK) for i in pages):
+            text += f" {_page_list(pictures)} {'is a picture' if len(pictures) == 1 else 'are pictures'}."
+        if len(pictures) > 1:
+            text += " There may be more than one K-1."
+        return [text]
+    if looks.get(group.main_page_index) == RECOGNISED:
+        warnings.append(f"scan: {_page_list([group.main_page_index])} looks like a scan with text recognised by "
+                        f"software. Such text often has wrong digits. Check every value against the PDF.")
+    for index in pages:
+        if looks.get(index) == SCAN:
+            warnings.append(f"scan: {_page_list([index])} looks like a scan, so nothing was read from it. "
+                            f"If it is a K-1, enter it by hand.")
+    unread = {i for i in pages if looks.get(i) in (SCAN, BLANK)}
+    if group.kind == OTHER:
+        warnings.append(f"pages: No page in this PDF looks like the first page of {title}, so nothing "
+                        f"was read. If it is a K-1, enter it by hand.")
+    elif group.kind != FORM:
+        warnings.append(f"pages: No page in this PDF is clearly the first page of {title}. "
+                        f"{_page_list([group.main_page_index])} comes closest, but nothing was read "
+                        f"from it. If it is a K-1, enter it by hand.")
+    for index in group.unclear_page_indices:
+        warnings.append(f"pages: {_page_list([index])} may be the first page of another K-1, but that "
+                        f"isn't certain. Nothing was read from it. Check the PDF, and enter it by hand "
+                        f"if it is one.")
+    unclear = set(group.unclear_page_indices) | unread      # already named, or empty
+    before = [i for i in group.leading_page_indices if i not in unclear]
+    after = [i for i in group.continuation_page_indices if i not in unclear]
+    if before:
+        come = "comes" if len(before) == 1 else "come"
+        warnings.append(f"pages: {_page_list(before)} {come} before the first K-1 in this PDF. "
+                        f"Nothing on {'it' if len(before) == 1 else 'them'} is in the export.")
+    if after:
+        was = "was treated as an attachment" if len(after) == 1 else "were treated as attachments"
+        warnings.append(f"pages: {_page_list(after)} {was} to this K-1. Amounts on "
+                        f"{'it' if len(after) == 1 else 'them'} are not in the export.")
+    return warnings
+
+
 def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                   page_checkboxes=None, page_forms=None) -> ExtractionResult:
-    """Run Pass 3 + 4 over one page group's words only (no cross-partner bleed)."""
-    page_indices = [group.main_page_index] + group.continuation_page_indices
+                   page_checkboxes=None, page_forms=None, looks=None) -> ExtractionResult:
+    """Run Pass 3 + 4 over one page group's form page only (no cross-partner bleed)."""
+    page_indices = sorted([*group.leading_page_indices, group.main_page_index,
+                           *group.continuation_page_indices])
 
-    all_w = []
-    checkboxes = {"boxes": [], "marks": []}
-    form_problems = []
-    for idx in page_indices:
-        all_w.extend(raw_pages[idx][1])
+    # The form is one page. Attachments repeat its labels with other amounts, so
+    # values come from the form page only; the other pages are named in a warning.
+    main = group.main_page_index
+    all_w, checkboxes, form_problems = [], None, []
+    if group.kind == FORM:
+        all_w = list(raw_pages[main][1])
         if page_forms is not None:
-            all_w.extend(page_forms[idx]["words"])
-            form_problems.extend(page_forms[idx]["problems"])
+            all_w += page_forms[main]["words"]
         if page_checkboxes is not None:
-            checkboxes["boxes"].extend(page_checkboxes[idx]["boxes"])
-            checkboxes["marks"].extend(page_checkboxes[idx]["marks"])
+            checkboxes = page_checkboxes[main]
+    if page_forms is not None:
+        form_problems = [p for i in page_indices for p in page_forms[i]["problems"]]
 
-    fields, warnings = _extract_fields(all_w, bounds, checkboxes)
-    warnings = [_form_warning(p) for p in form_problems] + warnings
+    fields, warnings = _extract_fields(all_w, bounds, checkboxes, page_number=main + 1)
+    if group.kind != FORM:
+        warnings = []       # nothing was read: one reason is clearer than a list of missing items
+    warnings = _page_warnings(group, looks) + [_form_warning(p) for p in form_problems] + warnings
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -479,33 +596,32 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 for form in page_forms:
                     form["problems"].append("this PDF has a form whose fields could not be read")
 
-            # Pass 1: fingerprint (document-level: vendor banner and year are per-file)
-            first_page_words = raw_pages[0][1] if raw_pages else []
-            vendor = detect_vendor(first_page_words)
-            tax_year = detect_tax_year(first_page_words)
+            looks = {i: page_look(page, raw_pages[i][1] + page_forms[i]["words"])
+                     for i, page in enumerate(pdf.pages)}
 
             # Pass 2: group pages
             groups = group_pages(raw_pages)
             if not groups:
-                return [_error_result(pdf_path, "No K-1 pages found in PDF",
-                                      vendor=vendor, tax_year=tax_year)]
-
-            bounds = load_bounds(tax_year, config_dir=config_dir)
+                return [_error_result(pdf_path, "No K-1 pages found in PDF")]
 
             results = []
             for group in groups:
+                # Pass 1: fingerprint, from the K-1 itself. A cover letter before it
+                # has its own date.
+                words = raw_pages[group.main_page_index][1]
+                vendor = detect_vendor(words)
+                # A date on a letter or a scanner's stamp is not the K-1's year.
+                tax_year = detect_tax_year(words) if group.kind == FORM else "unknown"
+                bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
-                    results.append(
-                        _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                                       page_checkboxes, page_forms)
-                    )
+                    result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
+                                            page_checkboxes, page_forms, looks)
                 except Exception as exc:  # one bad partner must not drop the others
-                    results.append(_error_result(pdf_path, str(exc),
-                                                 vendor=vendor, tax_year=tax_year))
-
-            if bounds is None:
-                for result in results:
+                    result = _error_result(pdf_path, str(exc), vendor=vendor, tax_year=tax_year)
+                    result.warnings = _page_warnings(group, looks)
+                if bounds is None:
                     _mark_uncalibrated(result)
+                results.append(result)
             return results
 
     except Exception as exc:

@@ -51,11 +51,7 @@ def calibrate(samples_dir: str, tax_year: str) -> dict:
                 groups = group_pages(raw_pages)
                 if not groups:
                     continue
-                group = groups[0]
-                page_indices = [group.main_page_index] + group.continuation_page_indices
-                all_words = []
-                for idx in page_indices:
-                    all_words.extend(raw_pages[idx][1])
+                all_words = raw_pages[groups[0].main_page_index][1]
 
                 for field_key, field_def in FIELD_MAP.items():
                     bbox = find_field_label(all_words, field_def)
