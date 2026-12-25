@@ -343,3 +343,19 @@ def test_an_amount_in_a_description_line_is_named(tmp_path, x, y, code_x, text, 
 @pytest.mark.parametrize("text,number", [d for d in DESCRIBED if d[0] != "Wages 2024"])
 def test_an_amount_in_a_description_low_in_part_iii_is_named(tmp_path, text, number):
     assert_named(form(tmp_path, (330, 700, text)), number)
+
+
+@pytest.mark.parametrize("text", ["Section 1231 gain", "Section 1250 gain", "Section 179 deduction", "Sec. 751",
+                                  "Form 4952", "See Form 8990", "Net section 1231 gain"])
+def test_a_section_number_under_the_codes_is_not_an_amount(tmp_path, text):
+    printed = [(456, 414, "A"), (540, 414, "250"), (456, 428, "N"), (540, 428, "1,000")]
+    k1 = form(tmp_path, *printed, (466, 442, text))
+    assert codes(k1, "box_20") == [("A", "250"), ("N", "1,000")]
+    assert notes(k1) == []
+    assert_named(form(tmp_path, *printed, (466, 442, text + " 5,000")), "5,000")
+    assert_named(form(tmp_path, *printed, (466, 442, text + " total 5000")), "5000")
+
+
+@pytest.mark.parametrize("text,number", [("Current year 5000", "5000"), ("UBIA of 500", "500"), ("Total of 500", "500")])
+def test_a_plain_amount_behind_year_or_of_is_named(tmp_path, text, number):
+    assert_named(form(tmp_path, (330, 700, text)), number)

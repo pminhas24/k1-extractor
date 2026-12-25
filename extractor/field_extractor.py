@@ -918,13 +918,17 @@ def _code_lines(section_words: list) -> list:
 _FOOTER_TOP = 740.0      # only the last half inch or so of a letter page is a footer
 
 
-def _without_footer_numbers(line: list) -> list:
-    """The line, or nothing when it is a footer such as "Drake Software 2024"."""
+def _without_form_numbers(line: list) -> list:
+    """A line of a multi-code box without the numbers that aren't amounts: all of
+    them in a footer such as "Drake Software 2024", and "1231" in "Section 1231 gain"."""
+    if "form_field" in line[0] or not _has_letter(line[0]["text"]) or _CODE_RE.match(line[0]["text"]):
+        return line
     numbers = [w for w in line if is_number_word(w["text"])]
-    is_text = (_has_letter(line[0]["text"]) and not _CODE_RE.match(line[0]["text"])
-               and line[0]["top"] >= _FOOTER_TOP)
-    return [] if numbers and is_text and "form_field" not in line[0] and all(
-        _is_form_text_number(w, line) for w in numbers) else line
+    if numbers and line[0]["top"] >= _FOOTER_TOP and all(_is_form_text_number(w, line) for w in numbers):
+        return []
+    return [w for i, w in enumerate(line) if not (
+        i and re.fullmatch(r"\d{3,4}[.,:]?", w["text"]) and _plain(line[i - 1]) in ("section", "sec", "form")
+        and w["x0"] - line[i - 1]["x1"] <= _WORD_SPACE)]
 
 
 def _is_code_reference(line: str) -> bool:
@@ -943,7 +947,7 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
     unread: a list that receives the printed lines that have a code or a statement
     reference but not one clear amount."""
     pairs, orphans, unclear, lone_codes = [], [], [], []
-    lines = [_without_footer_numbers(words) for words in _code_lines(section_words)]
+    lines = [_without_form_numbers(words) for words in _code_lines(section_words)]
     texts = [" ".join(w["text"] for w in words).strip() for words in lines if words]
     for line in texts:
         match = _MULTI_CODE_RE.match(line)
@@ -973,8 +977,7 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
 # ---------------------------------------------------------------------------
 
 _FORM_NUMBER_BEFORE = frozenset({
-    "form", "section", "sections", "sec", "§", "cat", "schedule", "rev", "version", "omb", "year"})
-_COUNT_BEFORE = frozenset({"page", "of"})
+    "form", "section", "sections", "sec", "§", "cat", "schedule", "rev", "version", "omb"})
 # Words that come before a number that isn't money, such as a software's own footer.
 _NOT_MONEY_RE = re.compile(
     r"^(?:client|partner|investor|account|acct|id|copy|k-1|ver|version|v|v?\d+(?:\.\d+)+)[.:#]*$", re.IGNORECASE)
@@ -990,7 +993,10 @@ def _is_form_text_number(word: dict, printed_words: list) -> bool:
     if any(v["text"] == "%" for v in line if -1 <= v["x0"] - word["x1"] <= 12):
         return True
     # An amount can follow such words too: "UBIA of 1,500,000", "Total of 5000".
-    if re.fullmatch(r"\d{1,3}[).,]*", word["text"]) and any(_plain(v) in _COUNT_BEFORE for v in before):
+    if re.fullmatch(r"\d{1,3}[).,]*", word["text"]) and any(
+            _plain(v) == "page" or _plain(v) == "of" and any(
+                re.fullmatch(r"#?\d{1,3}", u["text"]) and -1 <= v["x0"] - u["x1"] <= _WORD_SPACE for u in line)
+            for v in before):
         return True
     if re.fullmatch(r"\d{1,4}[).,]*", word["text"]) and any(_plain(v) in _FORM_NUMBER_BEFORE for v in before):
         return True
