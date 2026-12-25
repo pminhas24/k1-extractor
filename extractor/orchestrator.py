@@ -426,8 +426,11 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
 
     # The same for every number printed in Part III and Items K to N. The box above
     # it is flagged, so the number is found from there and from its page.
+    # "See Stmt 24" needs no warning out here, but "no 5000" may be an amount.
+    statement_ids = {id(w) for w in printed_words if id(w) in reference_ids and any(
+        is_reference_word(v) and abs(v["top"] - w["top"]) < 16 for v in printed_words)}
     for text, field_key, place in stray_numbers(
-            printed_words, claimed_ids | structural_ids | reference_ids | mark_ids,
+            printed_words, claimed_ids | structural_ids | statement_ids | mark_ids,
             found_labels, right_limits, box_numbers):
         if field_key is None:
             warnings.append(f"unplaced: found {text} on page {page_number}, {place}. This app doesn't read "

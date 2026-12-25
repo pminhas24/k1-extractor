@@ -915,10 +915,14 @@ def _code_lines(section_words: list) -> list:
     return lines
 
 
+_FOOTER_TOP = 740.0      # only the last half inch or so of a letter page is a footer
+
+
 def _without_footer_numbers(line: list) -> list:
     """The line, or nothing when it is a footer such as "Drake Software 2024"."""
     numbers = [w for w in line if is_number_word(w["text"])]
-    is_text = _has_letter(line[0]["text"]) and not _CODE_RE.match(line[0]["text"])
+    is_text = (_has_letter(line[0]["text"]) and not _CODE_RE.match(line[0]["text"])
+               and line[0]["top"] >= _FOOTER_TOP)
     return [] if numbers and is_text and "form_field" not in line[0] and all(
         _is_form_text_number(w, line) for w in numbers) else line
 
@@ -969,8 +973,8 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
 # ---------------------------------------------------------------------------
 
 _FORM_NUMBER_BEFORE = frozenset({
-    "form", "section", "sections", "sec", "§", "no", "nos", "cat", "schedule", "page", "of", "rev", "version",
-    "omb", "year"})
+    "form", "section", "sections", "sec", "§", "cat", "schedule", "rev", "version", "omb", "year"})
+_COUNT_BEFORE = frozenset({"page", "of"})
 # Words that come before a number that isn't money, such as a software's own footer.
 _NOT_MONEY_RE = re.compile(
     r"^(?:client|partner|investor|account|acct|id|copy|k-1|ver|version|v|v?\d+(?:\.\d+)+)[.:#]*$", re.IGNORECASE)
@@ -985,9 +989,12 @@ def _is_form_text_number(word: dict, printed_words: list) -> bool:
     after = [v for v in line if -1 <= v["x0"] - word["x1"] <= _WORD_SPACE]
     if any(v["text"] == "%" for v in line if -1 <= v["x0"] - word["x1"] <= 12):
         return True
-    if any(_plain(v) in _FORM_NUMBER_BEFORE for v in before):
+    # An amount can follow such words too: "UBIA of 1,500,000", "Total of 5000".
+    if re.fullmatch(r"\d{1,3}[).,]*", word["text"]) and any(_plain(v) in _COUNT_BEFORE for v in before):
         return True
-    if re.fullmatch(r"(?:19|20)\d\d[.,]?", word["text"]):
+    if re.fullmatch(r"\d{1,4}[).,]*", word["text"]) and any(_plain(v) in _FORM_NUMBER_BEFORE for v in before):
+        return True
+    if re.fullmatch(r"20[1-3]\d[.,]?", word["text"]):
         return any(_has_letter(v["text"]) or v["text"].endswith(")") for v in before + after)
     return _is_page_number(word, printed_words)
 

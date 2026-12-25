@@ -317,7 +317,7 @@ def test_cents_without_a_zero_are_numbers_in_excel(text, number):
 
 def test_a_footer_under_box_20_is_not_an_amount_without_a_code(tmp_path):
     lines = [l for l in k1_page(MULTI_PARTNER[0]) if "Box 20" not in l[2]] + [
-        (300, 690, "20 Other information"), (300, 706, "Z 12,000"), (300, 722, "Drake Software 2024")]
+        (300, 690, "20 Other information"), (300, 706, "Z 12,000"), (300, 752, "Drake Software 2024")]
     k1 = read(tmp_path, build_pdf([lines]))
     assert codes(k1, "box_20") == [("Z", "12,000")]
     assert notes(k1) == []
@@ -326,3 +326,20 @@ def test_a_footer_under_box_20_is_not_an_amount_without_a_code(tmp_path):
 def test_a_year_like_amount_behind_a_code_is_kept(tmp_path):
     k1 = form(tmp_path, (456, 414, "Z"), (466, 414, "2024"))
     assert codes(k1, "box_20") == [("Z", "2024")] or notes(k1)
+
+
+DESCRIBED = [("UBIA of 1,500,000", "1,500,000"), ("UBIA of 250000", "250000"), ("Excess of $5,000", "5,000"),
+             ("Total of 5000", "5000"), ("Cost no 5000", "5000"), ("Qualified REIT dividends no 500", "500"),
+             ("Code Z 2000", "2000"), ("Wages 2050", "2050"), ("Wages 2024", "2024"), ("Section 1,250", "1,250")]
+
+
+@pytest.mark.parametrize("text,number", DESCRIBED)
+@pytest.mark.parametrize("x,y,code_x", [(466, 426, 456), (330, 556, 320)], ids=["box 20", "box 13"])
+def test_an_amount_in_a_description_line_is_named(tmp_path, x, y, code_x, text, number):
+    assert_named(form(tmp_path, (code_x, y - 12, "V"), (x, y, text)), number)
+    assert_named(form(tmp_path, (code_x, y - 12, "A"), (code_x + 80, y - 12, "250"), (x, y + 10, text)), number)
+
+
+@pytest.mark.parametrize("text,number", [d for d in DESCRIBED if d[0] != "Wages 2024"])
+def test_an_amount_in_a_description_low_in_part_iii_is_named(tmp_path, text, number):
+    assert_named(form(tmp_path, (330, 700, text)), number)
