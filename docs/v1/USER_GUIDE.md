@@ -7,7 +7,7 @@ The easiest way to use K-1 Extractor on Windows is the single-file app, `K1Extra
 ### Step 1: Get K1Extractor.exe
 
 - If someone set up the tool for you, they will give you `K1Extractor.exe` (for example on a shared drive).
-- If you have access to the project on GitHub: open the repository, click **Actions**, open the latest successful **CI** run for the `main` branch, and under **Artifacts** download **K1Extractor-windows**. GitHub downloads it as a zip file. Right-click the zip, choose **"Extract All..."**, and you will find `K1Extractor.exe` inside.
+- Or download it from the project's [Releases page](../../../../releases): on the project's GitHub page, click **Releases**, open the latest version, and under **Assets** click `K1Extractor.exe`. The release also lists the file's SHA-256, a fingerprint you can use to check the download: open PowerShell in the folder with the file and run `Get-FileHash K1Extractor.exe`. The result should match.
 
 Save `K1Extractor.exe` anywhere you like, such as your Desktop.
 
@@ -96,7 +96,7 @@ Python is the programming language this tool is built with. You need to install 
 
 ### Step 2: Get the K-1 Extractor Files
 
-You will receive the K-1 Extractor source code as a folder: copied from a shared drive, or downloaded from the GitHub repository with **Code → Download ZIP** (the repository is private, so you need access to it).
+You will receive the K-1 Extractor source code as a folder: copied from a shared drive, or downloaded from the GitHub repository with **Code → Download ZIP**.
 
 If you received a **zip file:**
 1. Find the zip file in your Downloads folder.
