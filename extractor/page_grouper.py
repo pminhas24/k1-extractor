@@ -31,7 +31,8 @@ _LETTER_GAP = 40.0       # an item's letter is at most this far left of its text
 _HEADING_BOTTOM = 75.0   # titles are above this; Part III amounts start below it
 _ATTACHMENT_WORDS = frozenset({
     "statement", "statements", "supplemental", "supplementary", "supplement", "attachment", "attachments",
-    "stmt", "stmts", "detail", "details", "continuation", "continued", "worksheet", "worksheets", "footnote", "footnotes", "supporting", "summary"})
+    "stmt", "stmts", "detail", "details", "continuation", "continued", "worksheet", "worksheets",
+    "footnote", "footnotes", "supporting", "summary"})
 
 
 class PageGroup(NamedTuple):
@@ -88,12 +89,14 @@ def page_kind(words: list) -> str:
     text = re.sub(r"[‐-―−]", "-", _words_to_text(words)).lower()
     items = _lettered_items(words)
     labels, numbered = _boxes(words)
-    other_form = "8865" in text       # its own Schedule K-1 looks the same
-    if len(items) >= 5 and numbered >= 8 and not other_form:
-        return FORM      # practically the whole form is there
+    other_form = "form 8865" in text       # its own Schedule K-1 looks the same
     title = "schedule k-1" in text and "1065" in text
     heading = any(w["top"] < _HEADING_BOTTOM and _ATTACHMENT_WORDS & set(re.split(r"[^a-z]+", w["text"].lower()))
                   for w in words)
+    # Practically the whole form is there. A partnership's own name can hold a word
+    # like "Summary", so with every box printed the heading doesn't matter.
+    if len(items) >= 5 and numbered >= (15 if heading else 8) and not other_form:
+        return FORM
     # Software that prints only the filled-in lines: all four identity items and the
     # form's "Final K-1" checkbox, which statements don't repeat.
     if (title and {"A", "B", "E", "F"} <= items and "final k-1" in text and labels

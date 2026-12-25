@@ -1,10 +1,12 @@
 """Attachments and statements must never become a partner, and never vanish."""
 import glob
 import os
+import re
 
 import pdfplumber
 import pytest
 
+from extractor.field_map import FIELD_MAP
 from extractor.orchestrator import extract_all_k1s
 from extractor.page_grouper import group_pages, is_k1_header_page
 from form_labels import review_notes
@@ -159,6 +161,33 @@ def test_references_to_items_are_not_the_items(tmp_path):
                  "Item K1 - Partner's share of liabilities", "Ending capital account 55,555")
     results = read(tmp_path, ALPHA, page, BRAVO)
     assert names(results) == ["Test Partner Alpha", "Test Partner Bravo"]
+
+
+@pytest.mark.parametrize("change", [{"partner_address": "8865 Sample Ave"}, {"partner_ssn": "000-22-8865"},
+                                    {"partnership_ein": "00-1188650"}, {"box_1": "8865"}], ids=str)
+def test_the_digits_8865_in_the_answers_do_not_hide_a_k1(tmp_path, change):
+    from tests.pdfs.generate_fixtures import K1_2025_DEMO, build_flattened_2025_form
+    with open(os.path.join(PDFS, "test_k1_partner3.pdf"), "rb") as f:
+        form = f.read()
+    text = [(x, y, size, change.get("partner_ssn", t) if re.fullmatch(r"000-\d\d-\d{4}", t)
+             else change.get("partnership_ein", t) if re.fullmatch(r"00-\d{7}", t)
+             else t.replace("00 Sample Ave", change.get("partner_address", "00 Sample Ave")))
+            for x, y, size, t in K1_2025_DEMO["text"]]
+    extra = {k: v for k, v in change.items() if k == "box_1"}
+    path = tmp_path / "k1.pdf"
+    path.write_bytes(build_flattened_2025_form(form, {**K1_2025_DEMO, **extra, "text": text}))
+    if "box_1" not in change:
+        assert next(iter(change.values())) in " ".join(t for *_, t in text)
+    [k1] = extract_all_k1s(str(path))
+    assert k1.partner_name == "Test Partner Demo" and k1.fields["box_2"].value
+
+
+def test_a_statement_that_repeats_many_items_is_no_partner(tmp_path):
+    labels = [f"{key.removeprefix('box_')} {d['label']} 7,777" for key, d in FIELD_MAP.items()
+              if key.startswith("box_")][:10]
+    page = lines(TITLE, "Supplemental Statement", *LETTERED, "B Partnership's name, address, city",
+                 "G General partner or LLC", "J Partner's share of profit, loss, and capital", *labels)
+    assert names(read(tmp_path, ALPHA, page, BRAVO)) == ["Test Partner Alpha", "Test Partner Bravo"]
 
 
 def test_a_form_8865_k1_is_not_taken_for_a_1065_one(tmp_path):
