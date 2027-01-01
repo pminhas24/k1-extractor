@@ -29,7 +29,8 @@ def _choose(*left_out):
 
 def _open_zip(data):
     archive = zipfile.ZipFile(io.BytesIO(data))
-    return {n: load_workbook(io.BytesIO(archive.read(n))) for n in archive.namelist()}
+    return {n: load_workbook(io.BytesIO(archive.read(n))) for n in archive.namelist()
+            if n != "Summary.xlsx"}      # the totals over all PDFs: see test_more_exports.py
 
 
 # ------------------------------------------------------------ layouts and batch sizes
@@ -50,7 +51,7 @@ def test_one_sheet_puts_at_most_four_k1s_across_and_continues_below(n):
 @pytest.mark.parametrize("n", [1, 5, 100])
 def test_tabs_layout_has_a_tab_for_each_k1_linked_from_the_overview(n):
     wb = reopen([_k1(i) for i in range(1, n + 1)], "tabs")
-    assert wb.sheetnames == ["Overview", *(f"Test Partner {i}" for i in range(1, n + 1)), "Warnings"]
+    assert wb.sheetnames == ["Overview", *(f"Test Partner {i}" for i in range(1, n + 1)), *(["Totals"] if n > 1 else []), "Warnings"]
     assert find(wb[f"Test Partner {n}"], "Box 1").value == n * 1000
     links = [link.location for link in wb["Overview"]._hyperlinks] or [
         c.hyperlink.location for r in wb["Overview"].iter_rows() for c in r if c.hyperlink]
@@ -101,7 +102,7 @@ def test_every_used_cell_has_a_font_name_and_size(layout):
 def test_values_and_status_are_indented_so_they_do_not_touch(layout):
     seen = 0
     for wb in _books(layout, _varied_k1s()):
-        for ws in (s for s in wb if s.title not in ("Overview", "Warnings")):
+        for ws in (s for s in wb if s.title not in ("Overview", "Totals", "Warnings")):
             for row in ws.iter_rows(min_row=5):
                 if not (row[0].value or "").startswith(("On the form", "Item", "Box")):
                     continue
@@ -380,7 +381,7 @@ def test_file_and_tab_names_are_unique_ignoring_case():
     files = list(_open_zip(build_zip(k1s)))
     for names in (tabs, files):
         assert len({n.lower() for n in names}) == len(names)
-    assert len(tabs) == 8 and max(map(len, tabs)) <= 31
+    assert len(tabs) == 9 and max(map(len, tabs)) <= 31
     assert "con.xlsx" not in files
 
 
@@ -396,7 +397,7 @@ def _seed(client, *k1s):  # noqa: F811
 
 def test_export_route_serves_each_layout_with_the_users_file_names(client):  # noqa: F811
     _seed(client, _k1(1), _k1(2))
-    assert load_workbook(io.BytesIO(client.get("/export").data)).sheetnames == ["K-1s", "Warnings"]
+    assert load_workbook(io.BytesIO(client.get("/export").data)).sheetnames == ["K-1s", "Totals", "Warnings"]
     wb = load_workbook(io.BytesIO(client.get("/export?layout=tabs").data))
     assert table(wb["Overview"], "Partner")[0][-1] == "Müller & Co 0.pdf"
     resp = client.get("/export?layout=files")

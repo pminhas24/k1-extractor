@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-1 review sheets</title>
+<link rel="stylesheet" href="/static/css/print.css">
+</head>
+<body>
+<div class="bar">
+  <button type="button" id="btn-print">Print</button>
+  <p>{{ sheets | length }} K-1{{ '' if sheets | length == 1 else 's' }}, each starting on a new page. Close this tab when you are done.</p>
+</div>
+{% for s in sheets %}
+<article>
+  {% if s.problem %}
+  <h1>Could not be read</h1>
+  <p class="from">{{ s.file }}</p>
+  <p class="checks">{{ s.problem }}</p>
+  {% else %}
+  <h1>{{ s.partner }}</h1>
+  <p class="from">{{ s.partnership }}{{ ', ' if s.partnership }}from {{ s.file }}. Printed {{ today }}.</p>
+  {% if s.checks %}
+  <section class="checks">
+    <h2>To check ({{ s.checks | length }})</h2>
+    <ul>{% for field, message in s.checks %}<li><strong>{{ field }}:</strong> {{ message }}</li>{% endfor %}</ul>
+  </section>
+  {% else %}
+  <p>No open warnings. Please check these values against the PDF before using them.</p>
+  {% endif %}
+  <table>
+    <thead><tr><th>On the form</th><th>Field</th><th class="value">Value</th><th>Status</th></tr></thead>
+    {% for section in s.sections %}
+    <tbody>
+      <tr><th colspan="4" class="section" scope="rowgroup">{{ section.title }}</th></tr>
+      {% for row in section.rows %}
+      <tr><td>{{ row.item }}</td><td>{{ row.name }}</td><td class="value">{{ row.value or '—' }}</td>
+        <td>{{ row.status }}{% if row.status == 'Corrected by hand' and row.was %} (read as {{ row.was }}){% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+  <p class="signed">Reviewed by ______________________ &nbsp; Date ______________</p>
+  {% endif %}
+</article>
+{% endfor %}
+<script src="/static/js/print.js"></script>
+</body>
+</html>

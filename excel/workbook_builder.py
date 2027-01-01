@@ -1,13 +1,17 @@
-"""The Excel export: one sheet, one workbook with a tab per K-1, or one file per PDF.
+"""The exports: Excel (one sheet, a tab per K-1, or one file per PDF), CSV and the
+rows of the printed review sheets.
 
 Rows and their visibility are planned once (_plan), so the workbook and the counts
 shown on the Export screen always agree.
 """
+import csv
 import io
 import math
 import re
 import zipfile
+from collections import defaultdict
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -358,10 +362,7 @@ class _Sheet:
 
     def value(self, column: int, key: str, text: str, status: str):
         """One K-1 value: a real number where it is one, amber when it needs a check."""
-        number = None if key in TEXT_FIELDS or self.redact.is_known(text) else (
-            _percent(text) if key in PERCENT_FIELDS else _amount(text))
-        if key == "capital_withdrawals" and number is not None:
-            number = -abs(number)      # money out, whichever way the PDF prints it
+        number = _number(key, text, self.redact)
         cell = self.write(
             column, text or BLANK if number is None else number, keep_ids=key in ID_FIELDS, border=_BORDER,
             font=_font(color=_ACCENT, bold=True) if status == CORRECTED
@@ -544,6 +545,170 @@ def _write_warnings(sheet: _Sheet, results: list, choice: Choice, names: dict):
     _write_table(sheet, ["File", "Partner", "Field", "What to check"], rows, "No warnings.")
 
 
+# --------------------------------------------------------------------------- totals
+
+def _is_money(key: str) -> bool:
+    return key not in TEXT_FIELDS and key not in PERCENT_FIELDS
+
+
+def _number(key: str, text: str, redact):
+    """The number a value is shown as in Excel, or None."""
+    if key in TEXT_FIELDS or redact.is_known(text):
+        return None
+    number = _percent(text) if key in PERCENT_FIELDS else _amount(text)
+    if key == "capital_withdrawals" and number is not None:
+        number = -abs(number)      # money out, whichever way the PDF prints it
+    return number
+
+
+def _total_rows(k1s: list, choice: Choice, redact) -> tuple:
+    """([(item, field, total or None, added, blank, unclear)], fields not picked).
+    Only amounts that are clearly read, or typed by hand, are added."""
+    rows, not_picked = [], 0
+    for key in filter(_is_money, ALL_FIELDS):
+        boxes = [k.codes(key) for k in k1s]
+        multi = FIELD_MAP[key].get("multi_code")
+        found = []
+        for code in sorted({c for box in boxes for c, _ in box}, key=lambda c: (len(c), c)) if multi else [None]:
+            total, added, blank, unclear = Decimal(0), 0, 0, 0
+            for k, box in zip(k1s, boxes, strict=True):
+                values = [v for (c, _), v in box.items() if c == code] if multi else [_value(k.result, key)]
+                numbers = [None if _is_low(v) else _number(key, v.value, redact) for v in values]
+                if None in numbers and any(v.value or _is_low(v) for v in values) or multi and key in k.unplaced:
+                    unclear += 1
+                elif not numbers or None in numbers:
+                    blank += 1
+                else:
+                    total, added = total + sum(Decimal(str(n)) for n in numbers), added + 1
+            if added or unclear:
+                found.append((f"{form_item(key)} {code or ''}".strip(), field_name(key),
+                              total if added else None, added, blank, unclear))
+        unplaced = sum(key in k.unplaced for k in k1s)
+        if multi and not found and unplaced:
+            found.append((form_item(key), field_name(key), None, 0, len(k1s) - unplaced, unplaced))
+        if choice.show == "choose" and key not in choice.picked:
+            not_picked += bool(found)
+        else:
+            rows += found
+    return rows, not_picked
+
+
+def _write_totals(sheet: _Sheet, results: list, choice: Choice):
+    k1s, unreadable = _split(results)
+    sheet.indented_from = 3
+    sheet.ws.freeze_panes = "C2"
+    sheet.line("Totals", 16, bold=True)
+    sheet.line("Only amounts that could be read clearly, or were typed by hand, are added. Percentages are not added.")
+    sheet.line("The last two columns say how many K-1s were left out of each total, and why.", color="5A6967")
+    warnings = [w for r in results for w in r.warnings]
+    for ok, text in (
+            (not unreadable, f"{_count(len(unreadable), 'PDF')} could not be read and {'is' if len(unreadable) == 1 else 'are'} not in these totals."),
+            (not any(w.startswith("duplicate:") for w in warnings),
+             "A K-1 seems to be here more than once, and each copy is added. See the Warnings tab."),
+            (len({_value(k.result, "tax_year").value for k in k1s} - {""}) < 2,
+             "These K-1s are for different tax years, and all of them are added together.")):
+        if not ok:
+            sheet.line(text, bold=True, color="7A4B00")
+    groups = defaultdict(list)
+    for k in k1s:
+        ein, name = (_value(k.result, key).value for key in ("partnership_ein", "partnership_name"))
+        groups[re.sub(r"\D", "", ein) or " ".join(name.casefold().split())].append(k)
+    blocks = [("All partnerships", "", k1s)]
+    for group in groups.values() if len(groups) > 1 else []:
+        ein = _value(group[0].result, "partnership_ein").value
+        blocks.append((next((n for k in group if (n := _value(k.result, "partnership_name").value)),
+                            "Partnership name missing"), "" if "partnership_ein" in choice.left_out else ein, group))
+    if len(groups) == 1:
+        blocks[0] = (_value(k1s[0].result, "partnership_name").value or "Partnership name missing", "", k1s)
+    for title, ein, group in blocks:
+        sheet.row += 1
+        sheet.line(title, bold=True, color=_ACCENT)
+        if ein:
+            sheet.row += 1
+            sheet.write(1, f"EIN {ein}", keep_ids=True, font=_font(color="5A6967"))
+        sheet.line(_count(len(group), "K-1"), color="5A6967")
+        sheet.header(["On the form", "Field", "Total", "K-1s added", "Left out: blank", "Left out: unclear"], centered_from=3)
+        rows, not_picked = _total_rows(group, choice, sheet.redact)
+        for item, name, total, *counts in rows:
+            sheet.row += 1
+            side = Alignment(vertical="center", wrap_text=True)
+            sheet.write(1, item, border=_BORDER, font=_font(color="5A6967"), alignment=side)
+            sheet.write(2, name, border=_BORDER, alignment=side)
+            cell = sheet.write(3, BLANK if total is None else float(total) if total % 1 else int(total),
+                               border=_BORDER, alignment=_VALUE_SIDE)
+            if total is not None:
+                cell.number_format = "#,##0.00;(#,##0.00)" if total % 1 else "#,##0;(#,##0)"
+            for i, n in enumerate(counts, start=4):
+                sheet.write(i, n, border=_BORDER, alignment=_VALUE_SIDE, **({"fill": _AMBER} if i == 6 and n else {}))
+            sheet.fit_height([item, name])
+        if not rows:
+            sheet.line("There are no amounts to add.")
+        if not_picked:
+            sheet.line(f"{_count(not_picked, 'field')} you didn't tick {'is' if not_picked == 1 else 'are'} not shown here.",
+                       color="5A6967")
+
+
+# ------------------------------------------------------------------------- comparison
+
+def _write_compare(sheet: _Sheet, comparison: dict, choice: Choice):
+    sheet.indented_from = 3
+    sheet.ws.freeze_panes = "C2"
+    sheet.line("Compared with last year", 16, bold=True)
+    sheet.line(f"{_count(len(comparison['pairs']), 'K-1')} matched by partnership EIN and partner SSN or TIN. {CHECK_FIRST}")
+    not_picked = 0
+    for pair in comparison["pairs"]:
+        sheet.row += 1
+        sheet.line(pair["partner"] or "Partner name missing", bold=True, color=_ACCENT)
+        sheet.line(pair["partnership"] or "Partnership name missing", color="5A6967")
+        for note in pair["notes"]:
+            sheet.line(note, bold=True, color="7A4B00")
+        sheet.header(["On the form", "Field", f"Last year {pair['last_year']}".strip(),
+                      f"This year {pair['year']}".strip(), "Change", "Note"], centered_from=3)
+        sheet.ws.cell(sheet.row, 6).alignment = _STATUS_SIDE
+        for row in pair["rows"]:
+            if choice.show == "choose" and row["key"] not in choice.picked:
+                not_picked += 1
+                continue
+            sheet.row += 1
+            side = Alignment(vertical="center", wrap_text=True)
+            sheet.write(1, row["item"], border=_BORDER, font=_font(color="5A6967"), alignment=side)
+            sheet.write(2, row["name"], border=_BORDER, alignment=side)
+            for i, name in enumerate(("last", "now"), start=3):
+                sheet.value(i, row["key"], row[name], "")
+            # The same signs as the two values beside it.
+            numbers = [_number(row["key"], row[name], sheet.redact) for name in ("last", "now")]
+            change = row["change"] and None not in numbers and Decimal(str(numbers[1])) - Decimal(str(numbers[0]))
+            sheet.value(5, row["key"] if row["key"] != "capital_withdrawals" else "capital_ending",
+                        str(change) if row["change"] and change is not False else "", "")
+            sheet.write(6, row["note"], border=_BORDER, alignment=_STATUS_SIDE,
+                        **({"fill": _AMBER} if row["note"] else {}))
+            sheet.fit_height([row["item"], row["name"], row["last"], row["now"], row["change"], row["note"]])
+    if not_picked:
+        sheet.line(f"{_count(not_picked, 'row')} for fields you didn't tick {'is' if not_picked == 1 else 'are'} not shown here.",
+                   color="5A6967")
+    for title, rest in (("Only in this year's K-1s", comparison["only_now"]), ("Only in last year's file", comparison["only_last"])):
+        if rest:
+            sheet.row += 1
+            sheet.line(title, bold=True, color=_ACCENT)
+            sheet.header(["Year", "Partner", "Partnership", "Why it was not matched"])
+            for k in rest:
+                sheet.row += 1
+                values = [k["year"], k["partner"] or "Partner name missing", k["partnership"], k["reason"]]
+                for i, value in enumerate(values, start=1):
+                    sheet.write(i, value, border=_BORDER, alignment=Alignment(wrap_text=True, vertical="top"))
+                sheet.ws.merge_cells(start_row=sheet.row, end_row=sheet.row, start_column=4, end_column=6)
+                sheet.fit_height(values)
+
+
+def _summary_sheets(wb, results: list, choice: Choice, redact, comparison):
+    """Totals when there is something to add up, Compare when last year is open."""
+    if sum(not r.errors for r in results) > 1:
+        _write_totals(_Sheet(wb.create_sheet("Totals"), redact, [12, 36, 20, 12, 12, 12]), results, choice)
+    if comparison:
+        _write_compare(_Sheet(wb.create_sheet("Compare"), redact, [12, 34, 22, 22, 18, 28], landscape=True),
+                       comparison, choice)
+
+
 def _file_label(result, names: dict) -> str:
     """The PDF's name as the user knows it, never the temporary path."""
     return names.get(result.source_file) or re.split(r"[\\/]", result.source_file)[-1]
@@ -551,23 +716,31 @@ def _file_label(result, names: dict) -> str:
 
 # ------------------------------------------------------------------------ workbooks
 
-def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(), names: dict = None,
-                   overview: bool = True, batch: list = None) -> Workbook:
-    """One workbook: layout "sheet" (K-1s side by side) or "tabs" (one tab for each).
-
-    names: the name to show for each source_file.
-    batch: every K-1 being exported, when this is one file of several. Its ID numbers
-    are kept out of this file too."""
-    names = names or {}
-    redact = _Redactor(batch or results, choice.left_out)
-    no_ids = _Redactor(batch or results, ID_FIELDS)      # for tab names, always
-    k1s, _ = _split(results)
+def _empty_workbook() -> Workbook:
     wb = Workbook()
     wb.remove(wb.active)
     wb.properties.creator = "K-1 Extractor"
     wb.properties.title = "Schedule K-1 export"
+    return wb
+
+
+def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(), names: dict = None,
+                   overview: bool = True, batch: list = None, comparison: dict = None, last_year: list = (),
+                   summary: bool = True) -> Workbook:
+    """One workbook: layout "sheet" (K-1s side by side) or "tabs" (one tab for each).
+
+    names: the name to show for each source_file.
+    batch: every K-1 being exported, when this is one file of several. Its ID numbers
+    are kept out of this file too.
+    comparison, last_year: what compare() returned and last year's K-1s, if any.
+    summary: with the Totals and Compare tabs."""
+    names = names or {}
+    redact = _Redactor([*(batch or results), *last_year], choice.left_out)
+    no_ids = _Redactor(batch or results, ID_FIELDS)      # for tab names, always
+    k1s, _ = _split(results)
+    wb = _empty_workbook()
     # "History" is a name Excel keeps for itself.
-    used = {"overview", "warnings", "k-1s", "history"}
+    used = {"overview", "warnings", "k-1s", "history", "totals", "compare"}
 
     if layout == "sheet":
         across = min(len(k1s), K1S_ACROSS)
@@ -587,6 +760,8 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
             _write_k1(sheet, k1, choice, names)
         if overview:
             _write_overview(first, results, tabs, choice, names)
+    if summary:
+        _summary_sheets(wb, results, choice, redact, comparison)
     _write_warnings(_Sheet(wb.create_sheet("Warnings"), redact, [30, 26, 36, 62], landscape=True), results, choice, names)
     return wb
 
@@ -594,13 +769,14 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
 _RESERVED_FILE_RE = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)", re.I)
 
 
-def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> bytes:
-    """One workbook for each PDF, together in a zip file."""
+def build_zip(results: list, choice: Choice = Choice(), names: dict = None, comparison: dict = None,
+              last_year: list = ()) -> bytes:
+    """One workbook for each PDF, and one with the totals and the comparison, in a zip file."""
     names = names or {}
     by_file = {}
     for result in results:
         by_file.setdefault(result.source_file, []).append(result)
-    used, buffer = set(), io.BytesIO()
+    used, buffer = {"summary"}, io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for group in by_file.values():
             stem = re.sub(r"\.pdf$", "", _file_label(group[0], names), flags=re.I)
@@ -608,8 +784,13 @@ def build_zip(results: list, choice: Choice = Choice(), names: dict = None) -> b
             stem = _without_ids(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem)) or "K-1"
             if _RESERVED_FILE_RE.fullmatch(stem):
                 stem = f"K-1 {stem}"
-            wb = build_workbook(group, "tabs", choice, names, overview=len(group) > 1, batch=results)
+            wb = build_workbook(group, "tabs", choice, names, overview=len(group) > 1,
+                                batch=[*results, *last_year], summary=False)
             archive.writestr(f"{_unique(stem, used, 100)}.xlsx", workbook_bytes(wb))
+        summary = _empty_workbook()
+        _summary_sheets(summary, results, choice, _Redactor([*results, *last_year], choice.left_out), comparison)
+        if summary.worksheets:
+            archive.writestr("Summary.xlsx", workbook_bytes(summary))
     return buffer.getvalue()
 
 
@@ -617,3 +798,79 @@ def workbook_bytes(wb: Workbook) -> bytes:
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
+
+
+# --------------------------------------------------------------- CSV and print sheets
+
+def _csv_text(text: str) -> str:
+    """Text that no spreadsheet program takes for a formula."""
+    text = ILLEGAL_CHARACTERS_RE.sub("", text)
+    return f"'{text}" if text.lstrip()[:1] in tuple("=+-@\uff1d\uff0b\uff0d\uff20") or text[:1] in ("\t", "\r", "\n") else text
+
+
+def _to_check(k1: _K1, choice: Choice) -> list:
+    """[(field, message)] for one K-1, without what was left out."""
+    found = []
+    for note in k1.notes:
+        key = note["field"]
+        label = f"{form_item(key)} {field_name(key)}".strip() if key else \
+            "Capital account" if note["group"] == "capital" else "Whole K-1"
+        found.append((label, "This number needs a check against the PDF. It was left out of this file."
+                      if key in choice.left_out else note["message"]))
+    return found
+
+
+def build_csv(results: list, choice: Choice = Choice(), names: dict = None) -> bytes:
+    """One row for each K-1. A CSV can't hide columns, so it holds only the fields that
+    show. UTF-8 with a mark at the start, which Excel needs to read accents."""
+    names, redact = names or {}, _Redactor(results, choice.left_out)
+    k1s, _ = _split(results)
+    rows = [row for _, rows in _plan(k1s, choice) for row in rows if not row.hidden]
+    column = {id(k.result): i for i, k in enumerate(k1s)}
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["File", "Status", *(f"{row.item} {row.name}".strip() for row in rows), "What to check"])
+
+    def value(row, text):
+        number = _number(row.key, text, redact)
+        if number is not None:
+            return number
+        return _csv_text(text if row.key in ID_FIELDS else redact(text))
+
+    for r in results:
+        label = _csv_text(redact(_file_label(r, names)))
+        if r.errors:
+            writer.writerow([label, "Could not be read", *[""] * len(rows), problem_text(r.errors[0])])
+            continue
+        k1 = k1s[column[id(r)]]
+        checks = " | ".join(f"{field}: {message}" for field, message in _to_check(k1, choice))
+        writer.writerow([label, k1.status, *(value(row, row.cells[column[id(r)]][0]) for row in rows),
+                         _csv_text(redact(checks))])
+    return buffer.getvalue().encode("utf-8-sig")
+
+
+def review_sheets(results: list, as_read: list, choice: Choice, names: dict) -> list:
+    """What the printed review sheets show, one dict for each K-1, as plain text.
+    as_read: for each result its fields as they were read from the PDF."""
+    redact, sheets = _Redactor(results, choice.left_out), []
+    for r, original in zip(results, as_read, strict=True):
+        sheet = {"file": redact(_file_label(r, names)), "problem": problem_text(r.errors[0]) if r.errors else ""}
+        if not r.errors:
+            k1 = _K1(r, review_notes(r.warnings, r.fields))
+            sections = []
+            for title, rows in _plan([k1], choice):
+                shown = []
+                for row in (row for row in rows if not row.hidden):
+                    (text, status), was = row.cells[0], original.get(row.key)
+                    was = was.value if isinstance(was, FieldValue) else ""
+                    keep = row.key in ID_FIELDS
+                    shown.append({"item": row.item, "name": row.name, "status": status,
+                                  "value": text if keep else redact(text),
+                                  "was": "" if status != CORRECTED else was if keep else redact(was)})
+                if shown:
+                    sections.append({"title": title, "rows": shown})
+            sheet |= {"partner": redact(k1.title), "partnership": redact(r.partnership_name), "status": k1.status,
+                      "sections": sections,
+                      "checks": [(field, redact(message)) for field, message in _to_check(k1, choice)]}
+        sheets.append(sheet)
+    return sheets

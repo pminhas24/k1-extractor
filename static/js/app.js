@@ -6,18 +6,19 @@ let screen = 'upload';
 
 function showScreen(name) {
   screen = name;
-  SCREENS.forEach(s => { $(`screen-${s}`).hidden = s !== name; });
+  [...SCREENS, 'compare'].forEach(s => { $(`screen-${s}`).hidden = s !== name; });
   renderSteps();
   $(`screen-${name}`).querySelector('h1').focus();
 }
 
 // Finished steps are buttons. From Upload, Review is one while there are K-1s to go back to.
 function renderSteps() {
+  const at = screen === 'compare' ? 'review' : screen;      // a side room of Review
   SCREENS.forEach(s => {
     const step = $(`step-${s}`);
-    const done = SCREENS.indexOf(s) < SCREENS.indexOf(screen)
+    const done = SCREENS.indexOf(s) < SCREENS.indexOf(at)
       || (screen === 'upload' && s === 'review' && filesRead !== null && (selectedFiles.length > 0 || openedWork));
-    if (s === screen) step.setAttribute('aria-current', 'step');
+    if (s === at) step.setAttribute('aria-current', 'step');
     else step.removeAttribute('aria-current');
     step.classList.toggle('done', done);
     step.disabled = !done || reading;
@@ -922,6 +923,76 @@ $('btn-to-export').addEventListener('click', async () => {
   showScreen('export');
 });
 
+// ── Compare with last year ──
+let comparison = null;
+
+function compareRowsHtml(pair) {
+  const rows = pair.rows.filter(r => !$('compare-changes').checked || !r.same);
+  if (!rows.length) return '<p class="nothing">Nothing is different.</p>';
+  return `<table><thead><tr><th>On the form</th><th>Field</th><th class="amount">Last year ${escapeHtml(pair.last_year)}</th>
+    <th class="amount">This year ${escapeHtml(pair.year)}</th><th class="amount">Change</th><th>Note</th></tr></thead><tbody>${
+  rows.map(r => `<tr${r.note ? ' class="noted"' : ''}><td>${escapeHtml(r.item)}</td><td>${escapeHtml(r.name)}</td>
+    <td class="amount">${escapeHtml(r.last || BLANK)}</td><td class="amount">${escapeHtml(r.now || BLANK)}</td>
+    <td class="amount">${escapeHtml(r.change)}</td><td>${escapeHtml(r.note)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function unmatchedHtml(title, list) {
+  return !list.length ? '' : `<section class="unmatched"><h2>${title} (${list.length})</h2><ul>${list.map(k => `<li>
+    <strong>${escapeHtml(k.partner || 'Partner name missing')}</strong>, ${escapeHtml(k.partnership || 'partnership name missing')}${
+    k.year ? `, ${escapeHtml(k.year)}` : ''}. ${escapeHtml(k.reason)}</li>`).join('')}</ul></section>`;
+}
+
+function renderCompare() {
+  const c = comparison;
+  $('btn-compare-close').hidden = !c;
+  $('compare-switch').hidden = !c || !c.pairs.length;
+  $('btn-compare-open').textContent = c ? 'Open another file' : "Open last year's saved work";
+  $('compare-summary').textContent = !c
+    ? 'Open the file you saved with "Save my work" last year. K-1s are matched by partnership EIN and partner SSN or TIN, never by name alone.'
+    : `${plural(c.pairs.length, 'K-1')} matched, ${c.only_now.length} only this year, ${c.only_last.length} only last year.${
+      c.pairs.length ? ' The Excel file now gets a Compare tab.' : ''}`;
+  $('compare-list').innerHTML = !c ? '' : unmatchedHtml("Only in this year's K-1s", c.only_now)
+    + unmatchedHtml("Only in last year's file", c.only_last)
+    + c.pairs.map(p => `<section class="pair"><h2>${escapeHtml(p.partner || 'Partner name missing')}</h2>
+      <p class="pair-from">${escapeHtml(p.partnership || 'Partnership name missing')}
+        <button type="button" class="btn-link" data-show="${escapeHtml(p.id)}">Show this K-1</button></p>
+      ${p.notes.map(n => `<p class="note">${escapeHtml(n)}</p>`).join('')}${compareRowsHtml(p)}</section>`).join('');
+}
+
+async function askCompare(options) {
+  showMessage('compare-error', '');
+  try {
+    const resp = await fetch('/compare', options);
+    const answer = await resp.json();
+    if (resp.ok) comparison = answer;
+    else showMessage('compare-error', answer.error);
+  } catch {
+    showMessage('compare-error', NOT_RESPONDING);
+  }
+  renderCompare();
+}
+$('btn-to-compare').addEventListener('click', async () => {
+  await saves;
+  await askCompare();      // worked out again, so corrections count
+  showScreen('compare');
+});
+$('btn-compare-back').addEventListener('click', () => showScreen('review'));
+$('btn-compare-open').addEventListener('click', () => $('compare-input').click());
+$('btn-compare-close').addEventListener('click', () => askCompare({ method: 'DELETE' }));
+$('compare-changes').addEventListener('change', renderCompare);
+$('compare-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  return file && askCompare({ method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+});
+$('compare-list').addEventListener('click', e => {
+  const button = e.target.closest('[data-show]');
+  if (!button) return;
+  showScreen('review');
+  setFilter(false);
+  selectK1(button.dataset.show);
+});
+
 // ── Export ─────────────────────────────────────────────────────
 // Kept until "Start over", also while going back and reading other files.
 const freshChoice = () => ({ layout: 'sheet', show: 'filled', picked: null });
@@ -938,6 +1009,8 @@ async function renderExport() {
   const query = `?layout=${layout}&show=${show}`
     + (show === 'choose' ? `&fields=${FIELDS.filter(f => picked.has(f.key)).map(f => f.key).join(',')}` : '');
   $('download-link').setAttribute('href', `/export${query}`);
+  $('csv-link').setAttribute('href', `/export/csv${query}`);
+  $('print-link').setAttribute('href', `/print${query}`);
   $('download-link').textContent = layout === 'files' ? 'Download zip' : 'Download Excel';
 
   const asked = ++countsAsked;

@@ -307,3 +307,18 @@ textarea.value[readonly] { border-color: transparent; background: none; }
   .cards { grid-template-columns: minmax(0, 1fr); }
   .picker-groups { columns: 1; }
 }
+
+/* ── Compare, and the other export formats ── */
+.pair, .unmatched { margin-top: 20px; padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.pair-from { color: var(--muted); }
+.pair .note { margin: 8px 0; }
+.pair table { width: 100%; margin-top: 10px; border-collapse: collapse; }
+.pair th, .pair td { padding: 6px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.pair th { font-weight: 600; font-size: 13px; }
+.pair .amount { text-align: right; font-variant-numeric: tabular-nums; }
+.pair .noted td:last-child { color: var(--amber); font-weight: 600; }
+.unmatched li { margin-top: 6px; }
+.nothing { margin-top: 8px; color: var(--muted); }
+#compare-summary { margin: 12px 0; }
+.other-formats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0; }
+.other-formats p { flex: 1 1 260px; font-size: 13px; color: var(--muted); }

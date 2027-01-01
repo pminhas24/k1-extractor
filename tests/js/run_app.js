@@ -64,6 +64,10 @@ async function fetch(url, opts = {}) {
   if (url === '/preview') body = preview;
   if (url === '/upload') { uploads++; body = { file_ids: files.map((_, i) => `f${i + 1}`) }; }
   if (url.startsWith('/export/counts')) body = input.counts || { shown: 0, hidden: 0, kept: [], left_out: [] };
+  if (url === '/compare') {
+    return { ok: status === 200, status, json: async () => (status === 200
+      ? (opts.method === 'DELETE' ? null : input.comparison ?? null) : { error: 'This saved-work file is damaged.' }) };
+  }
   if (url === '/open') {
     return { ok: status === 200, status, json: async () => (status === 200
       ? { files: { f1: 'saved.pdf' } } : { error: 'This saved-work file is damaged.' }) };
@@ -101,6 +105,7 @@ const actions = {
   choose: chosen => $('file-input').fire('change', {
     target: { value: 'x', files: chosen.map(f => ({ size: 2048, lastModified: 1, ...f })) } }),
   openSaved: async name => { await $('saved-input').fire('change', { target: { value: 'x', files: [{ name }] } }); await settle(); },
+  openLastYear: async name => { await $('compare-input').fire('change', { target: { value: 'x', files: [{ name }] } }); await settle(); },
   remove: i => $('file-list').querySelectorAll('[data-remove]')[i].click(),
   drop: dropped => document.fire('drop', {
     dataTransfer: { files: dropped.map(f => ({ size: 2048, lastModified: 1, ...f })) } }),
@@ -141,11 +146,13 @@ function report() {
     chosen: document.querySelectorAll('[type="radio"]').filter(e => e.checked).map(e => e.id),
     columns: detail.querySelectorAll('.columns').flatMap(c => c.children.map(d => d.querySelectorAll('h3').map(text))),
     warningNav: detail.querySelectorAll('.warning-nav').map(text)[0] || null,
-    screen: ['upload', 'review', 'export'].find(s => !$(`screen-${s}`).hidden),
+    screen: ['upload', 'review', 'export', 'compare'].find(s => !$(`screen-${s}`).hidden),
     step: document.querySelectorAll('[aria-current="step"]').map(e => e.id),
     focus: document.activeElement && document.activeElement.id,
     messages: Object.fromEntries(['upload-error', 'upload-note', 'check-banner', 'review-alert', 'opened-note',
       'save-status', 'export-summary', 'export-warning'].map(id => [id, isShown($(id)) ? $(id).textContent : null])),
+    compare: [$('compare-summary').textContent, $('compare-list').innerHTML, $('compare-error').textContent],
+    links: [$('csv-link').attrs.href, $('print-link').attrs.href],
     savesAsked: $('save-link').clicks,
     pickerClicks: $('file-input').clicks,
     fileList: $('file-list').children.map(text),

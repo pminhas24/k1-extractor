@@ -83,6 +83,7 @@
       <span class="switch-track" aria-hidden="true"></span>
       Show the PDF
     </label>
+    <button type="button" id="btn-to-compare" class="btn">Compare with last year</button>
     <button type="button" id="btn-to-export" class="btn btn-primary">Continue to export</button>
   </div>
   <div class="save-row">
@@ -130,6 +131,25 @@
   </div>
 </main>
 
+<!-- Opened from Review: last year beside this year -->
+<main id="screen-compare" class="screen" hidden>
+  <div class="review-head">
+    <button type="button" id="btn-compare-back" class="btn">Back to review</button>
+    <h1 tabindex="-1">Compare with last year</h1>
+    <button type="button" id="btn-compare-open" class="btn btn-primary">Open last year's saved work</button>
+    <button type="button" id="btn-compare-close" class="btn" hidden>Stop comparing</button>
+    <input type="file" id="compare-input" accept=".k1work" hidden />
+  </div>
+  <p class="lead" id="compare-summary" role="status"></p>
+  <p id="compare-error" class="message message-error" role="alert" hidden></p>
+  <label class="switch" id="compare-switch" hidden>
+    <input type="checkbox" id="compare-changes" role="switch" checked />
+    <span class="switch-track" aria-hidden="true"></span>
+    Only what is different
+  </label>
+  <div id="compare-list"></div>
+</main>
+
 <dialog id="shortcuts" aria-labelledby="shortcuts-title">
   <h2 id="shortcuts-title">Keyboard shortcuts</h2>
   <dl>
@@ -147,7 +167,7 @@
 
 <!-- Step 3: Export -->
 <main id="screen-export" class="screen narrow export" hidden>
-  <h1 tabindex="-1">Export to Excel</h1>
+  <h1 tabindex="-1">Export</h1>
   <p id="export-summary" class="lead"></p>
   <p id="export-warning" class="message" hidden></p>
 
@@ -224,6 +244,11 @@
       <p id="export-notes"></p>
     </div>
     <a id="download-link" href="/export" class="btn btn-primary">Download Excel</a>
+  </div>
+  <div class="other-formats">
+    <a id="csv-link" href="/export/csv" class="btn">Download CSV</a>
+    <a id="print-link" href="/print" target="_blank" rel="noopener" class="btn">Print review sheets</a>
+    <p>The CSV has one row for each K-1. It and the printed sheets can't hide fields, so they hold only the ones that show.</p>
   </div>
   <div class="export-actions">
     <button type="button" id="btn-back" class="btn">Back to review</button>

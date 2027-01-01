@@ -15,6 +15,7 @@ from werkzeug.utils import secure_filename
 
 import checks
 import client_files
+import compare
 import page_images
 import saved_work
 from version import VERSION
@@ -22,7 +23,7 @@ from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from excel.workbook_builder import (
-    ALL_FIELDS, LAYOUTS, Choice, build_workbook, build_zip, field_counts, workbook_bytes
+    ALL_FIELDS, LAYOUTS, Choice, build_csv, build_workbook, build_zip, field_counts, review_sheets, workbook_bytes
 )
 from form_labels import GROUPS, field_options, problem_text, review_notes
 
@@ -96,6 +97,7 @@ def _forget_everything(data: dict) -> None:
     _cleanup_uploads(data)
     for key in ("uploads", "results", "status", "corrections", "pages"):
         data[key] = {}
+    data.pop("last_year", None)
     _images.drop(_image_owner(data))
 
 
@@ -530,9 +532,37 @@ def _export_request() -> tuple:
     if layout not in LAYOUTS or show not in ("filled", "all", "choose") or not picked <= set(ALL_FIELDS):
         raise ValueError("unknown export choice")
     names = {u["path"]: u.get("label", u["name"]) for u in data["uploads"].values()}
+    return _checked_results(data), layout, Choice(show, picked), names
+
+
+def _checked_results(data: dict) -> list:
     warnings = checks.all_warnings(data["results"])
-    results = [_dict_to_result({**d, "warnings": warnings[fid]}) for fid, d in data["results"].items()]
-    return results, layout, Choice(show, picked), names
+    return [_dict_to_result({**d, "warnings": warnings[fid]}) for fid, d in data["results"].items()]
+
+
+def _comparison(data: dict) -> dict:
+    """The comparison and last year's K-1s, for the Excel export. Empty when none is open."""
+    last = data.get("last_year")
+    if not last:
+        return {}
+    return {"comparison": compare.compare(data["results"], last["results"]),
+            "last_year": [_dict_to_result(d) for d in last["results"].values()]}
+
+
+@app.route("/compare", methods=["GET", "POST", "DELETE"])
+def compare_years():
+    """Last year's saved work beside the K-1s on Review. POST opens it, DELETE closes it."""
+    data = _get_session()
+    if request.method == "POST":
+        try:
+            _, results = _sent_saved_work()
+        except saved_work.BadFile as exc:
+            return jsonify({"error": str(exc)}), 400
+        data["last_year"] = {"results": results}
+    elif request.method == "DELETE":
+        data.pop("last_year", None)
+    last = data.get("last_year")
+    return jsonify(compare.compare(data["results"], last["results"]) if last else None)
 
 
 @app.route("/export/counts")
@@ -551,13 +581,37 @@ def export():
         results, layout, choice, names = _export_request()
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    compared = _comparison(_get_session())
     if layout == "files":
-        content, name, mimetype = build_zip(results, choice, names), "k1_export.zip", "application/zip"
+        content, name, mimetype = build_zip(results, choice, names, **compared), "k1_export.zip", "application/zip"
     else:
-        content = workbook_bytes(build_workbook(results, layout, choice, names))
+        content = workbook_bytes(build_workbook(results, layout, choice, names, **compared))
         name = "k1_export.xlsx"
         mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return send_file(io.BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=name, max_age=0)
+
+
+@app.route("/export/csv")
+def export_csv():
+    try:
+        results, _, choice, names = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return send_file(io.BytesIO(build_csv(results, choice, names)), mimetype="text/csv", as_attachment=True,
+                     download_name="k1_export.csv", max_age=0)
+
+
+@app.route("/print")
+def print_sheets():
+    """A review sheet for each K-1, to print from the browser."""
+    try:
+        results, _, choice, names = _export_request()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    as_read = [_dict_to_result({**d, "fields": d.get("as_read", d["fields"])}).fields
+               for d in _get_session()["results"].values()]
+    return render_template("print.html", sheets=review_sheets(results, as_read, choice, names),
+                           today=datetime.date.today().isoformat())
 
 
 def _find_free_port(preferred: int = 5000) -> int:

@@ -1,0 +1,24 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: #1c2826; background: #f5f7f6; }
+.bar { display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #d9e0de; }
+.bar button { font: inherit; font-weight: 600; padding: 8px 20px; border: 0; border-radius: 6px; background: #0b6b5d; color: #fff; cursor: pointer; }
+article { max-width: 800px; margin: 24px auto; padding: 32px; background: #fff; border: 1px solid #d9e0de; }
+h1 { font-size: 20px; overflow-wrap: anywhere; }
+h2 { font-size: 14px; margin-bottom: 4px; }
+.from { color: #5a6967; margin-bottom: 12px; overflow-wrap: anywhere; }
+.checks { border-left: 4px solid #d99a1c; padding: 8px 12px; margin: 12px 0; overflow-wrap: anywhere; }
+.checks ul { padding-left: 18px; }
+table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+th, td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid #d9e0de; overflow-wrap: anywhere; }
+td:first-child { white-space: nowrap; color: #5a6967; }
+.section { padding-top: 12px; color: #0b6b5d; }
+.value { text-align: right; }
+.signed { margin-top: 32px; }
+tr, .checks li { break-inside: avoid; }
+@media print {
+  @page { margin: 14mm; }
+  body { background: #fff; font-size: 11px; }
+  .bar { display: none; }
+  article { max-width: none; margin: 0; padding: 0; border: 0; }
+  article + article { break-before: page; }
+}
