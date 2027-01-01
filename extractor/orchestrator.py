@@ -50,6 +50,10 @@ from extractor.coordinate_validator import load_bounds, validate_coordinate
 _CODE_COLUMN_LEFT = 30.0
 
 # Fields whose values are identifiers or free text — dollar validation is skipped for these.
+_ITEM_N = ("item_n_beginning", "item_n_ending")
+# The numbers in the form's own last line: its name, web address, catalog number and year.
+_LAST_LINE_RE = re.compile(r"^\(?1065[).,]*$|^(?:www\.)?irs\.gov/\w+\.?$|^\d{5}[A-Z]$|^20\d\d$", re.I)
+
 _NON_AMOUNT_FIELDS = frozenset({
     "partnership_name", "partnership_ein",
     "partner_name", "partner_ein", "partner_type", "entity_type",
@@ -229,9 +233,16 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 or len(w["text"]) == 1 and any(is_same_spot(w, m) for m in ticks)}
     # The form's last line ("... Instructions for Form 1065.") is right below Item N.
     last_line = find_label_position(printed_words, "For Paperwork Reduction Act Notice")
-    below_ids = set()
+    below_ids, over_it = set(), []
     if last_line and all(bb["doctop"] < last_line["doctop"] for bb in found_labels.values()):
         below_ids = {id(w) for w in printed_words if w["doctop"] >= last_line["doctop"] - 3}
+        # An amount printed over that line: Item N is a row too low, so neither row can be trusted.
+        ending = found_labels.get("item_n_ending")
+        limit = right_limits.get("item_n_ending", float("inf"))
+        # Its amounts are in the right half of the column; a software's page number is at the left.
+        over_it = [w for w in printed_words if ending and abs(w["doctop"] - last_line["doctop"]) < 8
+                   and w["x0"] < limit < float("inf") and (w["x0"] + w["x1"]) / 2 > (ending["x1"] + limit) / 2
+                   and any(c.isdigit() for c in w["text"]) and not _LAST_LINE_RE.search(w["text"])]
     placed, unclear = place_amounts(all_words, found_labels,
                            exclude_word_ids=structural_ids | mark_ids | below_ids,
                            limits=right_limits)
@@ -466,6 +477,13 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     total_warning = _capital_total_warning(fields)
     if total_warning:
         warnings.append(total_warning)
+
+    if over_it:
+        found = [*(fields[k].value for k in _ITEM_N if fields[k].value), "a number over the form's last line"]
+        for field_key in _ITEM_N:
+            fields[field_key] = read("", "low", [])
+            warnings.append(f"{field_key}: found {' and '.join(found)}. Item N may be printed a row too "
+                            f"low, so it is not clear which amount is which. Check the PDF and enter it by hand.")
 
     answers = {key: read_ticked(printed_words, label, checkboxes)
                for key, label in (("final_k1", "Final K-1"), ("amended_k1", "Amended K-1"))}

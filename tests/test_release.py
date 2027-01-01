@@ -24,7 +24,7 @@ def test_release_notes_state_the_limits():
     notes = _read("docs", "RELEASE_NOTES_v1.1.md")
     assert notes.startswith("# K-1 Extractor 1.1")
     for limit in ("scan", "attachment", "by hand", "Form 1065", "synthetic", "not signed", "Form 1120-S", "Form 1041",
-                  "not encrypted", "half a row", "without a warning is still possible"):
+                  "not encrypted", "a whole row", "without a warning is still possible"):
         assert limit in notes, limit
 
 

@@ -192,3 +192,12 @@ def test_pages_zoom_and_hiding():
     assert out["page"]["label"] == "Page 2, 2 of 2" and out["page"]["src"] == "/page/f1/2"
     assert out["page"]["width"].startswith("width:150%")
     assert not run_app(preview=[_k1()], steps=[["check", "show-pdf", False]])["page"]["shown"]
+
+
+@pytest.mark.parametrize("box", [b"0 100 612 892", b"50 0 662 792", b"-30 -40 612 792"])
+def test_a_page_that_does_not_start_at_zero_gets_no_marks(client, box):
+    """The extractor and the picture count from different corners there."""
+    data = fixture("drake.pdf").replace(b"/MediaBox [0 0 612 792]", b"/MediaBox [" + box + b"]")
+    (row,) = read(client, ("t.pdf", data))
+    assert row["pages"]
+    assert not [k for k, fv in row["fields"].items() for v in (fv if isinstance(fv, list) else [fv]) if v["box"]]

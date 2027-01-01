@@ -15,9 +15,11 @@ These tests cover:
 All identifiers in generated fixtures are synthetic (GOAL.md constraint 3).
 """
 import os
+from types import SimpleNamespace
 
 import pytest
 
+from extractor.checkboxes import collect_checkboxes
 from extractor.field_extractor import read_item_g, ITEM_G_GENERAL, ITEM_G_LIMITED
 from extractor.field_map import FIELD_MAP
 from extractor.orchestrator import extract_k1
@@ -196,3 +198,17 @@ def test_review_screen_shows_the_item_g_warning_beside_the_field():
     assert field["flagged"]
     assert field["values"][0]["value"] == ""
     assert "neither checkbox is marked" in field["notes"][0]
+
+
+@pytest.mark.parametrize("what", ["images", "annots"])
+def test_a_picture_or_note_on_a_box_is_not_an_empty_box(what):
+    """Someone may have put an X there that holds no text."""
+    def square(x0):
+        return {"x0": x0, "x1": x0 + 8, "top": ROW - 1, "bottom": ROW + 7, "fill": False}
+    on_it = {"x0": LIMITED_BOX_X - 2, "x1": LIMITED_BOX_X + 12, "top": ROW - 3, "bottom": ROW + 9,
+             "data": {"Subtype": "FreeText"}}
+    page = SimpleNamespace(initial_doctop=0, rects=[square(GENERAL_BOX_X), square(LIMITED_BOX_X)], annots=[], chars=[],
+                           lines=[], curves=[], images=[])
+    assert read_item_g(_item_g_words(), collect_checkboxes(page))["status"] == "none"
+    setattr(page, what, [on_it])
+    assert read_item_g(_item_g_words(), collect_checkboxes(page))["status"] == "unreadable"

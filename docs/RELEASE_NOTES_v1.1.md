@@ -30,7 +30,7 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 - **It was tested only on synthetic K-1s**, never on a real client's: the 2025 IRS form filled in with made-up values, and simple made-up pages for other layouts. Output from real tax software has not been tested. Start with a few K-1s you have already entered by hand and compare every box.
 - **A wrong value without a warning is still possible.** "No warnings" means the tool noticed nothing, not that the K-1 is right.
 - **The mark on the page** shows where the tool read a value. It doesn't say the value is right.
-- **Values printed about half a row too high or too low** in Items J, K1, L and N can't be told from the next row's.
+- **Values printed a whole row too high or too low** in Items J, K1, L and N can be read into the next row. The tool warns when one of them ends up outside the table, and leaves values halfway between two rows blank.
 - **Small whole amounts (1 to 23)** look like box numbers and may be left blank with a warning.
 - **Letter-code boxes** (11, 13 to 15, 17 to 20): if one code has no amount, or one amount has no code, the whole box is left blank with a warning.
 - **Some numbers get no warning:** text at the very bottom of the page, below the form, and a number that looks like a year (2010 to 2039) after a word outside the boxes.

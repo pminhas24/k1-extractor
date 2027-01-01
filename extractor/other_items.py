@@ -8,7 +8,7 @@ import re
 
 from extractor.field_extractor import (
     MARK_TEXTS, _center_x, _doctop, _inside, _mid, _option_state, _vcenter, find_all_label_positions,
-    find_label_position, option_mark,
+    find_label_position, option_mark, without_unclear,
 )
 from extractor.models import FieldValue
 
@@ -69,7 +69,10 @@ def _checkbox(words: list, x0: float, row: float, checkboxes: dict) -> tuple:
     """("yes", "no", "unclear" or "no box", the box it says so or None) for the box left of
     the text that starts at x0 on the line with its middle at row."""
     boxes = checkboxes.get("boxes", [])
-    marks = [*checkboxes.get("marks", []), *(w for w in words if w["text"].strip() in MARK_TEXTS)]
+    marks, unclear_boxes = without_unclear(
+        boxes, [*checkboxes.get("marks", []), *(w for w in words if w["text"].strip() in MARK_TEXTS)])
+    if option_mark(x0, row, unclear_boxes, []):
+        return "unclear", None
     has_box, checked = _option_state(x0, row, boxes, marks)
     if checked:
         ticked = [b for b in boxes if b.get("checked") or any(_inside(m, b) for m in marks)]
@@ -172,11 +175,13 @@ def read_item_j(words: list, label_bboxes: dict) -> tuple:
         for column in columns:
             cells.setdefault(f"item_j_{name}_{column}", []).append((w, clear))
         claimed.add(id(w))
+    # A number just outside the table means the whole item may be printed a row off.
+    outside = any(not top <= _mid(w) <= bottom for found in cells.values() for w, _ in found)
     for key, found in cells.items():
         found.sort(key=lambda c: c[0]["x0"])
         places[key] = [w for w, _ in found]
         text = "".join(w["text"] for w in places[key])
-        if not all(clear for _, clear in found) or not _PERCENT_RE.match(text) or len(
+        if outside or not all(clear for _, clear in found) or not _PERCENT_RE.match(text) or len(
                 [w for w in places[key] if any(c.isdigit() for c in w["text"])]) != 1:
             shown = " ".join(w["text"] for w in places[key])
             fields[key] = FieldValue("", "low")

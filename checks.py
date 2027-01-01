@@ -12,6 +12,13 @@ from extractor.orchestrator import _amount_number
 
 _CHECK = "Check the PDF."
 
+# What can stand between the digits of an ID number: spaces, any kind of dash, . _ /
+ID_GAP = r"[\s\-\u2010-\u2015\u2212_./]{0,3}"
+ID_RE = re.compile(
+    rf"(?<!\d)(?!\d{{5}}\s*[-\u2010-\u2015]\s*\d{{4}}(?!\d))"      # a ZIP+4 code is not an ID
+    rf"(?:\d{{3}}{ID_GAP}\d{{2}}{ID_GAP}\d{{4}}|\d{{2}}{ID_GAP}\d{{7}})(?!\d)"
+    rf"|(?<!\w)[Xx*#](?:{ID_GAP}[Xx*#]){{4,}}{ID_GAP}\d{{4}}(?!\d)")      # masked: XXX-XX-1234
+
 
 def value_of(k1: dict, key: str) -> str:
     fv = k1["fields"].get(key)
@@ -128,8 +135,23 @@ def batch_checks(k1s: dict) -> dict:
     return found
 
 
+def _without_ids(warning: str, known: set) -> str:
+    """The warning with ID numbers replaced. Nine digits in a row can be an amount, so
+    they only count when they are one of this K-1's own ID numbers."""
+    def hide(match):
+        digits, gaps = re.sub(r"\D", "", match[0]), re.sub(r"[\dXx*#]", "", match[0])
+        is_amount = gaps in ("", ".") and len(digits) == 9 and digits not in known
+        return match[0] if is_amount else "[ID number]"
+    if warning.startswith(("partner_ein:", "partnership_ein:")):      # also one with too few digits
+        warning = re.sub(r"\d(?:[\s-]*\d){3,}", "[ID number]", warning)
+    return ID_RE.sub(hide, warning)
+
+
 def all_warnings(k1s: dict) -> dict:
-    """{id: every warning}: what the extractor said, then these checks."""
-    between = batch_checks(k1s)
-    return {fid: k["warnings"] + (own_checks(k) if not k["errors"] else []) + between.get(fid, [])
-            for fid, k in k1s.items()}
+    """{id: every warning}: what the extractor said, then these checks. Without ID numbers."""
+    between, found = batch_checks(k1s), {}
+    for fid, k in k1s.items():
+        known = {full_id(k["partner_ein"]), full_id(k["partnership_ein"])}
+        found[fid] = [_without_ids(w, known) for w in
+                      k["warnings"] + (own_checks(k) if not k["errors"] else []) + between.get(fid, [])]
+    return found

@@ -57,6 +57,9 @@ def _row(key: str, code: str, last: tuple, now: tuple):
     if not (before or after or before_unclear or after_unclear):
         return None
     numbers = [None if key in TEXT_FIELDS else _amount_number(t) if t else None for t in (before, after)]
+    if key == "capital_withdrawals":      # money out, whichever way the PDF prints it, as in the Excel file
+        numbers = [n if n is None else -abs(n) for n in numbers]
+        before, after = (f"({-n:,})" if n else t for n, t in zip(numbers, (before, after)))
     change = note = ""
     if before_unclear or after_unclear:
         note = UNCLEAR

@@ -20,7 +20,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.pagebreak import Break
 
-from checks import full_id, plain_name
+from checks import ID_GAP, ID_RE, full_id, plain_name
 from extractor.field_map import FIELD_MAP
 from extractor.models import FieldValue
 from form_labels import GROUPS, PERCENT_FIELDS, TEXT_FIELDS, field_name, form_item, problem_text, review_notes
@@ -87,14 +87,6 @@ def _percent(text: str):
     return float(match.group(1)) if match else None
 
 
-# What can stand between the digits of an ID number: spaces, any kind of dash, . _ /
-_GAP = r"[\s\-\u2010-\u2015\u2212_./]{0,3}"
-_ID_RE = re.compile(
-    rf"(?<!\d)(?!\d{{5}}\s*[-\u2010-\u2015]\s*\d{{4}}(?!\d))"      # a ZIP+4 code is not an ID
-    rf"(?:\d{{3}}{_GAP}\d{{2}}{_GAP}\d{{4}}|\d{{2}}{_GAP}\d{{7}})(?!\d)"
-    rf"|(?<!\w)[Xx*#](?:{_GAP}[Xx*#]){{4,}}{_GAP}\d{{4}}(?!\d)")      # masked: XXX-XX-1234
-
-
 class _Redactor:
     """Takes ID numbers that were left out of a file out of all its other text too."""
 
@@ -106,7 +98,7 @@ class _Redactor:
         for number in numbers:
             digits = re.sub(r"\D", "", number)
             if len(digits) >= 8:       # 9, or a digit too few or too many typed by hand
-                patterns.append(_GAP.join(digits))
+                patterns.append(ID_GAP.join(digits))
             if digits != number and len(digits) >= 4:
                 # As typed. For a masked number (XXX-XX-1234) that is all: the four
                 # digits on their own could be a real amount.
@@ -123,7 +115,7 @@ class _Redactor:
             return text
         if self.known:
             text = self.known.sub("[left out]", text)
-        return _ID_RE.sub("[left out]", text)
+        return ID_RE.sub("[left out]", text)
 
     def name(self, text: str) -> str:
         """The same for a tab or file name, where the number just goes."""
@@ -132,7 +124,7 @@ class _Redactor:
 
 def _without_ids(text: str) -> str:
     """For file and tab names, which never carry an ID number."""
-    return re.sub(r"\s{2,}", " ", _ID_RE.sub("", ILLEGAL_CHARACTERS_RE.sub("", text))).strip(" -_.,'")
+    return re.sub(r"\s{2,}", " ", ID_RE.sub("", ILLEGAL_CHARACTERS_RE.sub("", text))).strip(" -_.,'")
 
 
 def _unique(name: str, used: set, limit: int) -> str:

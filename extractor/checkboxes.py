@@ -6,7 +6,9 @@ Three kinds of evidence are gathered, all with document-level `doctop`:
   boxes: small square drawn rects (checked=True only when filled dark, else None)
          and checkbox form-field widgets (checked from their /AS appearance state).
   marks: single check glyphs ("X", "✓", ZapfDingbats/Wingdings characters) and
-         short strokes drawn inside a box (a hand-drawn X).
+         short strokes drawn inside a box (a hand-drawn X). Ink that crosses a box
+         without clearly belonging to it, and a picture or a note put on a box, is a
+         mark with "unclear": the box may be ticked, so it must not count as empty.
 
 collect_checkboxes never raises: any failure returns empty evidence, and the
 Item G reader then reports the field as unreadable instead of guessing.
@@ -65,8 +67,47 @@ def _is_border(obj, box, tol=1.0) -> bool:
     on_top = abs(obj["top"] - box["top"]) <= tol and abs(obj["bottom"] - box["top"]) <= tol
     on_bottom = abs(obj["top"] - box["bottom"]) <= tol and abs(obj["bottom"] - box["bottom"]) <= tol
     same = (abs(obj["x0"] - box["x0"]) <= tol and abs(obj["x1"] - box["x1"]) <= tol
-            and abs(obj["top"] - box["top"]) <= tol and abs(obj["bottom"] - box["bottom"]) <= tol)
+            and abs(obj["top"] - box["top"]) <= tol and abs(obj["bottom"] - box["bottom"]) <= tol
+            # An X from corner to corner is as large as the box, but it isn't its outline.
+            and all(abs(a[0] - b[0]) <= 0.1 or abs(a[1] - b[1]) <= 0.1 for a, b in _segments(obj)))
     return on_left or on_right or on_top or on_bottom or same
+
+
+def _segments(obj) -> list:
+    pts = obj.get("pts") or []
+    return list(zip(pts, pts[1:]))
+
+
+def _crosses(obj, box, edge=1.5) -> bool:
+    """Does one of the object's lines run through the box, more than along its edge?"""
+    low = box["x0"] + edge, box["top"] + edge
+    high = box["x1"] - edge, box["bottom"] - edge
+    for a, b in _segments(obj):
+        enter, leave = 0.0, 1.0
+        for axis in (0, 1):
+            step = b[axis] - a[axis]
+            if abs(step) < 1e-6:
+                if not low[axis] <= a[axis] <= high[axis]:
+                    enter, leave = 1.0, 0.0
+                continue
+            ends = sorted(((low[axis] - a[axis]) / step, (high[axis] - a[axis]) / step))
+            enter, leave = max(enter, ends[0]), min(leave, ends[1])
+        if enter < leave:
+            return True
+    return False
+
+
+def _overlaps(obj, box) -> bool:
+    return (obj["x0"] < box["x1"] - 1 and obj["x1"] > box["x0"] + 1
+            and obj["top"] < box["bottom"] - 1 and obj["bottom"] > box["top"] + 1)
+
+
+def _belongs_to(obj, box) -> bool:
+    """Is the object in the middle of the box and not much larger?"""
+    size = max(box["x1"] - box["x0"], box["bottom"] - box["top"])
+    return (box["x0"] <= (obj["x0"] + obj["x1"]) / 2 <= box["x1"]
+            and box["top"] <= (obj["top"] + obj["bottom"]) / 2 <= box["bottom"]
+            and max(obj["x1"] - obj["x0"], obj["bottom"] - obj["top"]) <= 2 * size)
 
 
 def collect_checkboxes(page) -> dict:
@@ -117,8 +158,20 @@ def _collect(page) -> dict:
         for box in drawn_boxes:
             inside = (obj["x0"] >= box["x0"] - 1.5 and obj["x1"] <= box["x1"] + 1.5
                       and obj["top"] >= box["top"] - 1.5 and obj["bottom"] <= box["bottom"] + 1.5)
-            if inside and not _is_border(obj, box):
+            if inside and not _is_border(obj, box) or _crosses(obj, box) and _belongs_to(obj, box):
                 marks.append(_bbox(obj, offset, source="stroke"))
                 break
+        else:
+            marks += [_bbox(box, offset, source="stroke", unclear=True) for box in boxes if _crosses(obj, box)]
+
+    for r in list(page.rects or []):      # a dot smaller than any checkbox
+        small = all(1.5 <= side < _BOX_MIN for side in (r["x1"] - r["x0"], r["bottom"] - r["top"]))
+        if small and r.get("fill") and _is_dark(r.get("non_stroking_color")):
+            marks += [_bbox(r, offset, source="stroke") for box in boxes if _belongs_to(r, box)]
+    notes = [a for a in page.annots or []
+             if _name((a.get("data") or {}).get("Subtype")) not in ("Widget", "Link", "Popup")]
+    for obj in [*(page.images or []), *notes]:
+        marks += [_bbox(box, offset, source="stroke", unclear=True) for box in boxes
+                  if _overlaps(obj, box) and obj["x1"] - obj["x0"] <= 5 * (box["x1"] - box["x0"])]
 
     return {"boxes": boxes, "marks": marks}

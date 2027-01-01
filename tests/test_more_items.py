@@ -168,3 +168,56 @@ def test_a_percentage_above_or_below_the_table_is_named(tmp_path):
     for y in (442, 486):
         result = extract_k1(_form_pdf(tmp_path, {"text": [(150, 792 - y, 7, "44.4")]}))
         assert any("44.4" in w for w in result.warnings), y
+
+
+def _drawn(tmp_path, *shapes):
+    """The 2025 form with extra strokes: each shape is a list of (x, top) points."""
+    with open(os.path.join(PDF_DIR, gen.IRS_2025_FORM), "rb") as f:
+        blank = f.read()
+    lines = [" ".join(f"{x:g} {gen.FORM_H - top:g} {'l' if i else 'm'}" for i, (x, top) in enumerate(points)) + " S"
+             for points in shapes]
+    plain, path = gen.form_2025_ops, tmp_path / "drawn.pdf"
+    gen.form_2025_ops = lambda values: plain(values) + "\nq 1 w " + "\n".join(lines) + " Q"
+    try:
+        path.write_bytes(gen.build_flattened_2025_form(blank, {"capital_ending": "5,000"}))
+    finally:
+        gen.form_2025_ops = plain
+    return extract_k1(str(path))
+
+
+FINAL, AMENDED, M_YES = (324, 38, 332, 46), (403.2, 38, 411.2, 46), (57.6, 710, 65.6, 718)
+
+
+@pytest.mark.parametrize("grow", [-2, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3])
+def test_a_drawn_x_is_a_tick_whatever_its_size(tmp_path, grow):
+    """Once read as "No": an X from corner to corner was taken for the box's own outline."""
+    def x(box):
+        x0, top, x1, bottom = box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow
+        return [(x0, top), (x1, bottom)], [(x0, bottom), (x1, top)]
+    result = _drawn(tmp_path, *x(FINAL), *x(AMENDED), *x(M_YES))
+    assert [_value(result, k) for k in ("final_k1", "amended_k1", "item_m")] == ["Yes"] * 3
+
+
+@pytest.mark.parametrize("points", [
+    [(325, 42), (328, 46), (345, 24)],          # a tick that swings far out of the box
+    [(300, 60), (360, 25)],                     # a long stroke across it
+])
+def test_ink_across_a_box_is_never_read_as_no(tmp_path, points):
+    result = _drawn(tmp_path, points)
+    assert _value(result, "final_k1") == "Yes" or not _value(result, "final_k1") and _warnings(result, "final_k1")
+
+
+def test_ink_beside_the_boxes_changes_nothing(tmp_path):
+    result = _drawn(tmp_path, [(30, 36), (590, 36)], [(345, 30), (350, 60)])
+    assert [_value(result, k) for k in ("final_k1", "amended_k1")] == ["No", "No"]
+
+
+@pytest.mark.parametrize("amounts", [("111", "222"), ("11,100", "22,200")])
+def test_item_n_printed_a_row_too_low_is_not_read_into_the_next_row(tmp_path, amounts):
+    text = []
+    for key, amount in zip(("item_n_beginning", "item_n_ending"), amounts, strict=True):
+        _, x1, top, bottom = gen.FORM_2025_LEFT_BOXES[key]
+        text.append((x1 - 2 - gen._helv_width(amount, 8), gen.FORM_H - gen._baseline_for(top, bottom, 8) - 12, 8, amount))
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    for key in ("item_n_beginning", "item_n_ending"):
+        assert _value(result, key) == "" and _warnings(result, key)

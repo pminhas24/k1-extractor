@@ -7,7 +7,9 @@ import re
 from openpyxl import load_workbook
 
 import app as app_module
+import checks
 import saved_work
+from tests.fake_scans import SCAN, pdf
 from tests.test_page_view import client, fixture, read  # noqa: F401  (client is a fixture)
 from tests.test_part3_placement import gen
 from tests.xl import find
@@ -124,3 +126,67 @@ def test_a_reading_error_never_shows_its_raw_text(client, monkeypatch):  # noqa:
     saved = client.get("/save").data
     assert b"zero" not in saved and client.post("/open", data=saved).status_code == 200
     assert os.path.basename(row["source_file"]) == "k1.pdf"
+
+
+SCREENS = ("/export", "/export?layout=tabs", "/export?layout=files", "/export/csv", "/print", "/save")
+
+
+def test_a_scan_goes_through_every_feature(client):  # noqa: F811
+    """Typed in by hand, reviewed, undone, saved, opened, compared and exported; its warning stays."""
+    rows = read(client, ("scan.pdf", pdf([SCAN])), ("demo.pdf", fixture("k1_2025_demo.pdf")))
+    scan = rows[0]
+    assert "looks like a scan" in scan["notes"][0]["message"] and scan["form"] == ""
+    for key, value in (("partner_name", "Typed Partner"), ("box_4a", "5"), ("box_4c", "7"), ("final_k1", "Yes"),
+                       ("capital_ending", "9"), ("item_j_profit_ending", "12.5"), ("box_1", "3")):
+        assert edit(client, scan, key, value).status_code == 200
+    assert client.post("/reviewed", json={"file_id": scan["file_id"], "reviewed": True}).status_code == 200
+    now = client.get("/preview").json[0]
+    notes = " ".join(n["message"] for n in now["notes"])
+    assert now["reviewed"] and "scan" in notes and "Box 4c says 7" in notes and "not zero" in notes
+    client.post("/undo", json={"file_id": scan["file_id"]})
+    last = client.get("/save").data
+    assert client.post("/open", data=last).status_code == 200
+    now = client.get("/preview").json[0]
+    assert now["fields"]["box_1"]["value"] == "" and now["fields"]["box_4c"]["value"] == "7"
+    assert client.post("/compare", data=last).status_code == 200
+    found = client.get("/compare").json
+    assert [len(found[k]) for k in ("pairs", "only_now", "only_last")] == [1, 1, 1]      # the scan has no ID numbers
+    assert all(client.get(url).status_code == 200 for url in SCREENS)
+    assert b"Typed Partner" in client.get("/export/csv").data and b"scan" in client.get("/print").data
+
+
+def test_warnings_hide_id_numbers_but_not_amounts():
+    def shown(warning):
+        k = {"partner_ein": "000-55-2025", "partnership_ein": "", "partner_name": "", "partnership_name": "",
+             "tax_year": "2025", "errors": [], "fields": {}, "warnings": [warning]}
+        return checks.all_warnings({"a": k})["a"][0]
+    for text in ('item_j_profit_ending: found "000-55-2025", no', "box_20: found 000 55 2025, no",
+                 "box_1: found 000552025, no", 'partner_ein: found "000 55 202", no'):
+        assert "[ID number]" in shown(text) and not re.search(r"55.?20", shown(text)), text
+    for text in ("box_1: found 123456789, no", 'item_j_profit_ending: found "12.3456789", no',
+                 "box_1: found 1,234 and 5,678, no"):
+        assert shown(text) == text
+
+
+def test_every_value_the_app_accepts_can_be_opened_again(client):  # noqa: F811
+    rows = read(client, ("demo.pdf", fixture("k1_2025_demo.pdf")), ("bad.pdf", b"%PDF-1.4 nothing"))
+    assert edit(client, rows[0], "box_20", "5", code="ABCDEFGHIJK").status_code == 400
+    assert edit(client, rows[0], "box_20", "5", code="  ").status_code == 400
+    assert edit(client, rows[0], "box_1", "\ud800").status_code == 400
+    assert edit(client, rows[1], "tax_year", "2025").status_code == 404
+    assert client.post("/open", data=client.get("/save").data).status_code == 200
+
+
+def test_withdrawals_change_the_same_on_screen_and_in_excel(client):  # noqa: F811
+    (row,) = read(client, ("demo.pdf", fixture("k1_2025_demo.pdf")))
+    edit(client, row, "capital_withdrawals", "(7,000)")
+    last = client.get("/save").data
+    for text, change in (("7,500", "-500"), ("7,000", "0")):
+        edit(client, row, "capital_withdrawals", text)
+        client.post("/compare", data=last)
+        (found,) = [r for r in client.get("/compare").json["pairs"][0]["rows"] if r["key"] == "capital_withdrawals"]
+        assert (found["last"], found["now"], found["change"]) == ("(7,000)", f"({text})", change)
+    edit(client, row, "capital_withdrawals", "7,500")
+    sheet = load_workbook(io.BytesIO(client.get("/export").data))["Compare"]
+    (cells,) = [[c.value for c in r] for r in sheet.iter_rows() if "Withdrawals" in str(r[1].value)]
+    assert cells[2:5] == [-7000, -7500, -500]

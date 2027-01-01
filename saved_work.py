@@ -20,7 +20,8 @@ EXTENSION = ".k1work"
 MAX_SIZE = 50 * 1024 * 1024
 MAX_K1S = 2000
 MAX_TEXT = 20000            # characters in one value or warning; /edit keeps to it too
-_MAX_LIST = 5000            # warnings, codes or undo steps of one K-1
+MAX_CODE = 10               # characters in one letter code
+MAX_LIST = 5000             # warnings, codes or undo steps of one K-1
 
 FORMS = ("1065", "", *OTHER_FORMS)      # "" when it isn't known
 FIELDS = (*FIELD_MAP, "tax_year")
@@ -86,9 +87,14 @@ def _need(ok) -> None:
         raise BadFile(DAMAGED)
 
 
+def is_whole_text(value: str) -> bool:
+    """False when it holds half a character, which no file can store."""
+    return not any("\ud800" <= c <= "\udfff" for c in value)
+
+
 def _text(value, longest: int = MAX_TEXT) -> str:
     _need(type(value) is str and len(value) <= longest)
-    _need(not any("\ud800" <= c <= "\udfff" for c in value))      # half a character: no file can hold it
+    _need(is_whole_text(value))
     return value
 
 
@@ -103,7 +109,7 @@ def _shape(value, *keys) -> dict:
     return value
 
 
-def _list(value, longest: int = _MAX_LIST) -> list:
+def _list(value, longest: int = MAX_LIST) -> list:
     _need(type(value) is list and len(value) <= longest)
     return value
 
@@ -124,7 +130,7 @@ def _field(key: str, value):
         _need(FIELD_MAP.get(key, {}).get("multi_code"))
         codes = []
         for mc in _list(value):
-            codes.append({"code": _text(mc.get("code") if type(mc) is dict else None, 10), **_one_value(mc, "code")})
+            codes.append({"code": _text(mc.get("code") if type(mc) is dict else None, MAX_CODE), **_one_value(mc, "code")})
             _need(codes[-1]["code"].strip())
         return codes
     field = _one_value(value)

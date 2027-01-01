@@ -70,8 +70,8 @@ def _encoded(image) -> tuple:
 
 def _same_as_extractor(page) -> bool:
     """Do positions read by the extractor fit the drawn page? Not when the page is
-    turned, or when only part of it is shown."""
-    return page.get_rotation() == 0 and all(
+    turned, when only part of it is shown, or when its corner isn't at 0, 0."""
+    return page.get_rotation() == 0 and all(abs(a) < 0.1 for a in page.get_mediabox()[:2]) and all(
         abs(a - b) < 0.1 for a, b in zip(page.get_mediabox(), page.get_cropbox()))
 
 

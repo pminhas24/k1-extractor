@@ -399,7 +399,12 @@ def edit():
     # "—" is how the preview and Excel show a blank, never a value of its own.
     if str(new_value).strip() == "—":
         return jsonify({"error": "'—' is the blank placeholder, not a value"}), 400
-    if result and field_key == "tax_year" and field_key not in result["fields"]:
+    code = body.get("code")
+    if code and (len(code) > saved_work.MAX_CODE or not code.strip()):
+        return jsonify({"error": "this is not a letter code"}), 400
+    if not saved_work.is_whole_text(new_value) or not saved_work.is_whole_text(code or ""):
+        return jsonify({"error": "this text can't be saved"}), 400
+    if result and not result.get("errors") and field_key == "tax_year" and field_key not in result["fields"]:
         year = result["tax_year"]      # a PDF that failed halfway has no such field yet
         result["fields"][field_key] = {"value": "" if year == "unknown" else year, "confidence": "high", "corrected": False}
     if len(new_value) > saved_work.MAX_TEXT:
@@ -411,7 +416,6 @@ def edit():
     if field_key == "tax_year" and not saved_work.YEAR_RE.fullmatch(new_value):
         return jsonify({"error": "Enter the tax year as four digits, such as 2025."}), 400
     before = {"field": field_key, "value": copy.deepcopy(fv), "warnings": list(result.get("warnings", []))}
-    code = body.get("code")
     changes_listed_code = False
     if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
         # The box's label wasn't found on the PDF, so it has no list of codes yet.
@@ -430,6 +434,8 @@ def edit():
             changes_listed_code = True
         elif not str(new_value).strip():
             return jsonify({"error": "a new code needs an amount"}), 400
+        elif len(fv) >= saved_work.MAX_LIST:
+            return jsonify({"error": "this box has too many codes"}), 400
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
             result["fields"][field_key] = fv
@@ -451,7 +457,7 @@ def edit():
     ]
     if field_key.startswith("capital_"):
         _recheck_capital_total(result)
-    result.setdefault("history", []).append(before)
+    result["history"] = [*result.get("history", []), before][-saved_work.MAX_LIST:]
     result["reviewed"] = False      # what was ticked off is no longer what is there
 
     return jsonify({"ok": True})
