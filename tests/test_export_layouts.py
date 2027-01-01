@@ -206,9 +206,9 @@ def test_a_field_with_a_warning_is_never_hidden(layout, sheet, warning, label):
 
 def test_field_counts_match_the_file():
     k1s = [_k1(warnings=["low_confidence: box_2"])]
-    assert field_counts(k1s, "sheet", Choice("all")) == {"shown": 42, "hidden": 0, "left_out": [], "kept": []}
+    assert field_counts(k1s, "sheet", Choice("all")) == {"shown": 57, "hidden": 0, "left_out": [], "kept": []}
     counts = field_counts(k1s, "tabs", Choice(CHOOSE, frozenset({"box_1", "partnership_ein"})))
-    assert counts == {"shown": 3, "hidden": 38, "left_out": ["Item E Partner's SSN or TIN"],
+    assert counts == {"shown": 3, "hidden": 53, "left_out": ["Item E Partner's SSN or TIN"],
                       "kept": ["Box 2 Net rental real estate income (loss)"]}
     for layout in ("sheet", "tabs", "files"):
         counts = field_counts(k1s, layout, Choice())

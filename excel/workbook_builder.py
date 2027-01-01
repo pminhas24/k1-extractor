@@ -18,7 +18,7 @@ from openpyxl.worksheet.pagebreak import Break
 
 from extractor.field_map import FIELD_MAP
 from extractor.models import FieldValue
-from form_labels import GROUPS, TEXT_FIELDS, field_name, form_item, problem_text, review_notes
+from form_labels import GROUPS, PERCENT_FIELDS, TEXT_FIELDS, field_name, form_item, problem_text, review_notes
 
 LAYOUTS = ("sheet", "tabs", "files")
 ID_FIELDS = ("partner_ein", "partnership_ein")
@@ -74,6 +74,12 @@ def _amount(text: str):
     digits = digits.replace(",", "")
     number = float(digits) if cents else int(digits)
     return -number if opening or minus else number
+
+
+def _percent(text: str):
+    """A percentage as printed ("33.333333") or typed ("33.3%"), or None."""
+    match = re.fullmatch(r"(\d{1,3}(?:\.\d*)?|\.\d+)\s*%?", text.strip())
+    return float(match.group(1)) if match else None
 
 
 # What can stand between the digits of an ID number: spaces, any kind of dash, . _ /
@@ -147,9 +153,9 @@ def sanitize_sheet_name(name: str) -> str:
 
 def _value(result, key: str):
     """The FieldValue (or list of codes) for one field; blank when it is missing."""
-    if key == "tax_year":
-        return FieldValue("" if result.tax_year == "unknown" else result.tax_year, "high")
     fv = result.fields.get(key)
+    if fv is None and key == "tax_year":
+        return FieldValue("" if result.tax_year == "unknown" else result.tax_year, "high")
     if fv is None:
         text = getattr(result, key, "") or ""      # names and ID numbers
         return FieldValue(text, "high" if text else "not_found")
@@ -352,7 +358,8 @@ class _Sheet:
 
     def value(self, column: int, key: str, text: str, status: str):
         """One K-1 value: a real number where it is one, amber when it needs a check."""
-        number = None if key in TEXT_FIELDS or self.redact.is_known(text) else _amount(text)
+        number = None if key in TEXT_FIELDS or self.redact.is_known(text) else (
+            _percent(text) if key in PERCENT_FIELDS else _amount(text))
         if key == "capital_withdrawals" and number is not None:
             number = -abs(number)      # money out, whichever way the PDF prints it
         cell = self.write(
@@ -360,7 +367,9 @@ class _Sheet:
             font=_font(color=_ACCENT, bold=True) if status == CORRECTED
             else _font(color="000000" if text else "8A9896"),
             alignment=_VALUE_SIDE)
-        if number is not None:
+        if number is not None and key in PERCENT_FIELDS:
+            cell.number_format = 'General"%"'
+        elif number is not None:
             cell.number_format = "#,##0.00;(#,##0.00)" if isinstance(number, float) else "#,##0;(#,##0)"
         if status == CHECK:
             cell.fill = _AMBER

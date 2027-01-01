@@ -1,0 +1,148 @@
+"""Items J, M and N, Box 21, the Final and Amended checkboxes, liability columns and the tax year."""
+import os
+
+import pytest
+
+from excel.workbook_builder import Choice
+from extractor.orchestrator import extract_all_k1s, extract_k1
+from extractor.other_items import find_tax_year
+from tests.conftest import make_line
+from tests.fake_scans import SCAN, pdf
+from tests.test_page_view import client, fixture, read  # noqa: F401  (client is a fixture)
+from tests.test_part3_placement import PDF_DIR, _form_pdf, _value, _warnings, gen
+from tests.xl import find, reopen
+
+NEW = {
+    "item_j_profit_beginning": "33.333333", "item_j_profit_ending": "25",
+    "item_j_loss_beginning": "5", "item_j_loss_ending": "0",
+    "item_j_capital_beginning": "12.5", "item_j_capital_ending": "100",
+    "liability_nonrecourse_beginning": "1,100", "liability_nonrecourse": "1,900",
+    "liability_qualified_nonrecourse_beginning": "2,100", "liability_qualified_nonrecourse": "2,900",
+    "liability_recourse_beginning": "7", "liability_recourse": "3,900",
+    "item_n_beginning": "(1,500)", "item_n_ending": "20", "box_21": "77",
+}
+
+
+def test_every_new_item_is_read_exactly(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {**NEW, "final_k1": True, "item_m": "yes", "capital_ending": "0"}))
+    assert {k: _value(result, k) for k in NEW} == NEW
+    assert [_value(result, k) for k in ("final_k1", "amended_k1", "item_m", "capital_ending")] == ["Yes", "No", "Yes", "0"]
+    assert not [w for w in result.warnings if w.startswith((*NEW, "final_k1", "amended_k1", "item_m", "unplaced"))]
+
+
+def test_an_empty_form_has_none_of_them(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {}))
+    assert [k for k in NEW if _value(result, k) or _warnings(result, k)] == []
+    assert _value(result, "item_m") == "" and _warnings(result, "item_m") == []
+
+
+def test_typed_into_the_form_fields(tmp_path):
+    typed = {k.replace("item_j_profit_", "item_j_"): v for k, v in NEW.items()}
+    with open(os.path.join(PDF_DIR, gen.IRS_2025_FORM), "rb") as f:
+        data = gen.build_fillable_2025_form(f.read(), typed)
+    (tmp_path / "typed.pdf").write_bytes(data)
+    result = extract_k1(str(tmp_path / "typed.pdf"))
+    assert {k: _value(result, k) for k in NEW} == NEW
+
+
+def test_the_older_layout_has_none_of_them_and_says_nothing():
+    for name in ("drake.pdf", "multi_partner.pdf"):
+        for result in extract_all_k1s(os.path.join(PDF_DIR, name)):
+            assert [k for k in (*NEW, "final_k1", "amended_k1", "item_m") if _value(result, k)] == []
+            assert result.warnings == []
+
+
+def test_a_scan_has_none_of_them(tmp_path):
+    (tmp_path / "scan.pdf").write_bytes(pdf([SCAN]))
+    result = extract_k1(str(tmp_path / "scan.pdf"))
+    assert [k for k in (*NEW, "final_k1", "amended_k1", "item_m", "tax_year") if _value(result, k)] == []
+
+
+# ---------------------------------------------------------------------- Item J
+
+@pytest.mark.parametrize("text", ["VARIOUS", "33 1/3", "12.5.1", "See", "1,234"])
+def test_an_unclear_percentage_is_blank_with_a_warning(tmp_path, text):
+    result = extract_k1(_form_pdf(tmp_path, {"item_j_loss_ending": text}))
+    assert (_value(result, "item_j_loss_ending"), result.fields["item_j_loss_ending"].confidence) == ("", "low")
+    assert text in _warnings(result, "item_j_loss_ending")[0]
+
+
+def test_a_percentage_between_two_rows_is_not_guessed(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"text": [(150, 792 - 460, 7, "44.4")]}))
+    rows = ("item_j_profit_beginning", "item_j_loss_beginning")
+    assert all(_value(result, k) in ("", "44.4") for k in rows)
+    assert [k for k in rows if _warnings(result, k)] or _value(result, rows[0]) == "44.4"
+
+
+def test_more_than_100_percent_is_flagged(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"item_j_profit_ending": "150"}))
+    assert result.fields["item_j_profit_ending"].confidence == "low" and _warnings(result, "item_j_profit_ending")
+
+
+# ------------------------------------------------------------------ checkboxes
+
+def test_both_answers_to_item_m_are_not_guessed(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"item_m_yes": True, "item_m_no": True}))
+    assert _value(result, "item_m") == "" and "both" in _warnings(result, "item_m")[0]
+
+
+def test_a_mark_beside_a_box_is_not_taken_for_a_tick(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {"text": [(317, 792 - 46, 8, "X")]}))
+    assert _value(result, "final_k1") == "" and len(_warnings(result, "final_k1")) == 1
+
+
+def test_a_tick_is_never_read_as_the_number_4(tmp_path):
+    """The letter behind a tick in the check-mark font is a 4."""
+    result = extract_k1(_form_pdf(tmp_path, {"item_m": "no", "final_k1": True, "amended_k1": True}))
+    assert not [w for w in result.warnings if " 4" in w]
+    assert not [k for k, fv in result.fields.items() if not isinstance(fv, list) and fv.value == "4"]
+
+
+# -------------------------------------------------------------------- tax year
+
+@pytest.mark.parametrize("above", ["Printed March 3, 2026", "2026", "Received 2026-03-03", "2023 2024"])
+def test_a_date_above_the_title_is_not_the_tax_year(tmp_path, above):
+    lines = [(36, 12, above)] + gen.k1_page(gen.MULTI_PARTNER[0])
+    (tmp_path / "k1.pdf").write_bytes(gen.build_pdf([lines]))
+    result = extract_k1(str(tmp_path / "k1.pdf"))
+    assert result.tax_year == _value(result, "tax_year") == "2024"
+    result = extract_k1(_form_pdf(tmp_path, {"text": [(200, 780, 8, above)]}))
+    assert result.tax_year == "2025"
+
+
+def _year(*lines):
+    return find_tax_year([w for i, text in enumerate(lines) for w in make_line(text, 36, 10 + 20 * i)])
+
+
+def test_an_unclear_tax_year_is_blank_with_a_reason():
+    assert _year("Schedule K-1", "For calendar year 2024, or tax year")[0] == "2024"
+    year, _, problem = _year("Schedule K-1 (Form 1065) 2024", "For calendar year 2025")
+    assert year == "" and "2024 and 2025" in problem
+    year, _, problem = _year("March 3, 2026 Schedule K-1 (Form 1065)")
+    assert year == "" and "2026" in problem
+    assert _year("Schedule K-1 (Form 1065)")[0] == "" and "not found" in _year("Schedule K-1 (Form 1065)")[2]
+
+
+def test_the_tax_year_can_be_corrected_and_undone(client):  # noqa: F811
+    (row,) = read(client, ("demo.pdf", fixture("k1_2025_demo.pdf")))
+    edit = lambda text: client.post("/edit", json={"file_id": row["file_id"], "field_key": "tax_year", "value": text})  # noqa: E731
+    for bad in ("20255", "last year", "1825", "202"):
+        assert edit(bad).status_code == 400
+    assert edit("2024").status_code == 200
+    (now,) = client.get("/preview").json
+    assert now["tax_year"] == "2024" and now["fields"]["tax_year"]["original"] == "2025"
+    client.post("/undo", json={"file_id": row["file_id"]})
+    assert client.get("/preview").json[0]["tax_year"] == "2025"
+    edit("")
+    assert client.get("/preview").json[0]["tax_year"] == "unknown"
+
+
+# ----------------------------------------------------------------------- Excel
+
+def test_the_new_items_are_in_the_export(tmp_path):
+    result = extract_k1(_form_pdf(tmp_path, {**NEW, "item_m": "yes"}))
+    ws = reopen([result], "sheet", Choice("all"))["K-1s"]
+    assert find(ws, "Item J").value == 33.333333 and find(ws, "Item J").number_format == 'General"%"'
+    assert [find(ws, "Item K1", nth=i).value for i in range(6)] == [1100, 1900, 2100, 2900, 7, 3900]
+    assert [find(ws, "Item N", nth=i).value for i in range(2)] == [-1500, 20]
+    assert find(ws, "Box 21").value == 77 and find(ws, "Item M").value == "Yes"

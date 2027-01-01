@@ -72,7 +72,9 @@ def _boxes(words: list) -> tuple:
     """(box, capital and liability labels on the page, how many have their box number in front)."""
     labels = numbered = 0
     for key, field_def in FIELD_MAP.items():
-        if not key.startswith(("box_", "capital_", "liability_")):
+        # Box 21 was added to the map later; attachments about foreign taxes print its
+        # label too, so it says nothing about what kind of page this is.
+        if not key.startswith(("box_", "capital_", "liability_")) or "reader" in field_def or key == "box_21":
             continue
         bbox = find_field_label(words, field_def)
         if bbox is None:

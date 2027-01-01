@@ -72,14 +72,14 @@ def test_a_number_too_far_below_its_box_is_named(tmp_path):
     assert_named(k1, "4,321", "page 1", "Box 5")
 
 
-def test_a_box_21_amount_is_named_as_not_exported(tmp_path):
+def test_a_box_21_amount_is_read(tmp_path):
     k1 = form(tmp_path, (540, 521, "1,234"))
-    assert_named(k1, "1,234", "page 1", "21 Foreign taxes")
+    assert k1.fields["box_21"].value == "1,234" and notes(k1) == []
 
 
-def test_item_n_amounts_are_named_and_not_blamed_on_the_capital_account(tmp_path):
+def test_item_n_amounts_are_read_and_not_blamed_on_the_capital_account(tmp_path):
     k1 = form(tmp_path, (250, 739, "6,543"))
-    assert_named(k1, "6,543", "Item N")
+    assert k1.fields["item_n_beginning"].value == "6,543"
     assert notes(k1, "capital_ending") == []
 
 
@@ -194,7 +194,7 @@ def test_typed_fields_behave_as_before(tmp_path):
         data = build_fillable_2025_form(f.read(), {"box_1": "1,234", "box_21": "99"})
     k1 = read(tmp_path, data)
     assert k1.fields["box_1"].value == "1,234"
-    assert_named(k1, "99")
+    assert k1.fields["box_21"].value == "99"
 
 
 # ------------------------------------------- found by trying to break the above

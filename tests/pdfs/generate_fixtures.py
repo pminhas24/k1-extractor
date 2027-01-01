@@ -377,8 +377,21 @@ FORM_2025_AMOUNT_BOXES = {
     "box_5": (226, 240), "box_6a": (250, 264), "box_6b": (274, 288),
     "box_6c": (298, 312), "box_7": (322, 336), "box_8": (346, 360),
     "box_9a": (370, 384), "box_9b": (394, 408), "box_9c": (418, 432),
-    "box_10": (442, 456), "box_12": (514, 528),
+    "box_10": (442, 456), "box_12": (514, 528), "box_21": (514, 528),
 }
+# Items on the left half: Item J, Item K1 and Item N, as (x0, x1, top, bottom).
+FORM_2025_LEFT_BOXES = {
+    **{f"item_j_{row}_{column}": (x0, x1, top, top + 12)
+       for row, top in (("profit", 444), ("loss", 456), ("capital", 468))
+       for column, x0, x1 in (("beginning", 79.2, 180), ("ending", 194.4, 288))},
+    **{f"liability_{row}{column}": (x0, x1, top, top + 12)
+       for row, top in (("nonrecourse", 528), ("qualified_nonrecourse", 552), ("recourse", 564))
+       for column, x0, x1 in (("_beginning", 144, 215.2), ("", 230.4, 302.4))},
+    "item_n_beginning": (194.4, 302.4, 732, 744), "item_n_ending": (194.4, 302.4, 744, 756),
+}
+# Checkboxes: "final_k1": True ticks the box, "item_m": "yes" or "no" ticks one of two.
+FORM_2025_CHECKBOXES = {
+    "final_k1": (324, 46), "amended_k1": (403.2, 46), "item_m_yes": (57.6, 718), "item_m_no": (100.8, 718)}
 # Multi-code boxes: one (top, bottom) per code line, in the form's left or right column.
 FORM_2025_CODE_LINES = {
     "box_11": ("left", [(466, 480), (480, 504)]),
@@ -433,7 +446,7 @@ def form_2025_ops(values):
     for key, (top, bottom) in FORM_2025_AMOUNT_BOXES.items():
         if key in values:
             text = values[key]
-            x = _P3_LEFT[1] - 2 - _helv_width(text, size)
+            x = (_P3_AMT_R if key == "box_21" else _P3_LEFT)[1] - 2 - _helv_width(text, size)
             ops.append(_text_op("helv", size, x, _baseline_for(top, bottom, size), text))
     for key, (column, lines) in FORM_2025_CODE_LINES.items():
         code_box, amt_box = (_P3_CODE_L, _P3_LEFT) if column == "left" else (_P3_CODE_R, _P3_AMT_R)
@@ -449,6 +462,13 @@ def form_2025_ops(values):
             text = values[key]
             x = _CAP[1] - 2 - _helv_width(text, size)
             ops.append(_text_op("helv", size, x, _baseline_for(top, bottom, size), text))
+    for key, (x0, x1, top, bottom) in FORM_2025_LEFT_BOXES.items():
+        if key in values:
+            text = values[key]
+            ops.append(_text_op("helv", size, x1 - 2 - _helv_width(text, size), _baseline_for(top, bottom, size), text))
+    for key, (x0, bottom) in FORM_2025_CHECKBOXES.items():
+        if values.get(key) or key == f"item_m_{values.get('item_m')}":
+            ops.append(f"BT /ZaDb 7 Tf 0 g {x0 + 1:.2f} {FORM_H - bottom + 1.5:.2f} Td (4) Tj ET")
     if values.get("item_g"):
         x0, x1, top, bottom = FORM_2025_ITEM_G_BOXES[values["item_g"]]
         # ZapfDingbats "4" is the check mark viewers print in a ticked box.
@@ -530,7 +550,11 @@ FORM_2025_FIELDS = {
     "partner_ein": "f1_9[0]", "partner_name": "f1_10[0]", "entity_type": "f1_13[0]",
     "year_end": "f1_5[0]", "item_j_beginning": "f1_14[0]", "item_j_ending": "f1_15[0]",
     "liability_nonrecourse_beginning": "f1_20[0]", "liability_nonrecourse": "f1_21[0]",
-    "liability_qualified_nonrecourse": "f1_23[0]", "liability_recourse": "f1_25[0]",
+    "liability_qualified_nonrecourse_beginning": "f1_22[0]", "liability_qualified_nonrecourse": "f1_23[0]",
+    "liability_recourse_beginning": "f1_24[0]", "liability_recourse": "f1_25[0]",
+    "item_j_loss_beginning": "f1_16[0]", "item_j_loss_ending": "f1_17[0]",
+    "item_j_capital_beginning": "f1_18[0]", "item_j_capital_ending": "f1_19[0]",
+    "item_n_beginning": "f1_32[0]", "item_n_ending": "f1_33[0]",
     "capital_beginning": "f1_26[0]", "capital_contributions": "f1_27[0]",
     "capital_net_income": "f1_28[0]", "capital_other": "f1_29[0]",
     "capital_withdrawals": "f1_30[0]", "capital_ending": "f1_31[0]",

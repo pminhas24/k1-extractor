@@ -264,18 +264,24 @@ def test_liabilities_with_only_an_ending_amount_are_read(tmp_path):
     assert not [w for w in result.warnings if w.startswith("liability_")]
 
 
-def test_liabilities_with_beginning_and_ending_amounts_are_blank_with_a_warning(tmp_path):
+def test_liabilities_with_beginning_and_ending_amounts_are_both_read(tmp_path):
     text = []
     for i, row in enumerate(LIABILITY_ROWS.values()):
         text.append(_text_in_box(215.2, *row, f"{i + 1},100"))
         text.append(_text_in_box(302.4, *row, f"{i + 1},900"))
     result = extract_k1(_form_pdf(tmp_path, {"text": text}))
     for i, key in enumerate(LIABILITY_ROWS):
-        assert _value(result, key) == "", key
-        assert result.fields[key].confidence == "low", key
-        warnings = _warnings(result, key)
-        assert len(warnings) == 1, key
-        assert f"{i + 1},100" in warnings[0] and f"{i + 1},900" in warnings[0]
+        assert _value(result, f"{key}_beginning") == f"{i + 1},100"
+        assert _value(result, key) == f"{i + 1},900"
+    assert not [w for w in result.warnings if w.startswith("liability_")]
+
+
+def test_an_amount_between_the_liability_columns_is_read_as_neither(tmp_path):
+    top, bottom = LIABILITY_ROWS["liability_recourse"]
+    result = extract_k1(_form_pdf(tmp_path, {"text": [_text_in_box(240, top, bottom, "7,654")]}))
+    for key in ("liability_recourse", "liability_recourse_beginning"):
+        assert (_value(result, key), result.fields[key].confidence) == ("", "low")
+        assert "7,654" in _warnings(result, key)[0]
 
 
 @pytest.mark.parametrize("beginning,ending", [
@@ -289,10 +295,9 @@ def test_a_beginning_liability_is_never_reported_as_the_ending_one(tmp_path, beg
     if ending:
         text.append(_text_in_box(302.4, *row, ending))
     result = extract_k1(_form_pdf(tmp_path, {"text": text}))
-    assert _value(result, "liability_nonrecourse") == ""
-    assert result.fields["liability_nonrecourse"].confidence == "low"
-    (warning,) = _warnings(result, "liability_nonrecourse")
-    assert beginning in warning and "beginning" in warning.lower()
+    assert _value(result, "liability_nonrecourse_beginning") == beginning
+    assert _value(result, "liability_nonrecourse") == (ending or "")
+    assert result.fields["liability_nonrecourse"].confidence == ("not_calibrated" if ending else "not_found")
 
 
 def test_a_blank_partnership_ein_does_not_pick_up_box_4a(tmp_path):

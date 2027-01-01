@@ -3,6 +3,9 @@
 # display_name: clean human-readable name used in Excel column headers.
 # search_direction: "right" (value is on same line to the right) or "below" (value is below label).
 # multi_code:   True when the field contains lettered sub-items, each with its own value.
+# name:         what the screens and Excel call it, when that isn't the label.
+# reader:       read by its own rule (extractor.other_items, or the Beginning column of a
+#               liability), so the label isn't searched for on the page. Here it is a name only.
 
 FIELD_MAP = {
     # --- Part I: Partnership Information ---
@@ -48,6 +51,28 @@ FIELD_MAP = {
         "section": "Partner Information",
         "search_direction": "right",
     },
+
+    "final_k1": {
+        "label": "Final K-1",
+        "display_name": "Final K-1",
+        "section": "Partnership Information",
+        "search_direction": "right",
+        "reader": "checkbox",
+    },
+    "amended_k1": {
+        "label": "Amended K-1",
+        "display_name": "Amended K-1",
+        "section": "Partnership Information",
+        "search_direction": "right",
+        "reader": "checkbox",
+    },
+    **{f"item_j_{row}_{column}": {
+        "label": f"Share of {row}, {column} (%)",
+        "display_name": f"Item J: {row.capitalize()}, {column.capitalize()} (%)",
+        "section": "Partner Information",
+        "search_direction": "right",
+        "reader": "item_j",
+    } for row in ("profit", "loss", "capital") for column in ("beginning", "ending")},
 
     # --- Part III: Income / Loss ---
     "box_1": {
@@ -214,6 +239,12 @@ FIELD_MAP = {
         "search_direction": "right",
         "multi_code": True,
     },
+    "box_21": {
+        "label": "Foreign taxes paid or accrued",
+        "display_name": "Box 21: Foreign Taxes Paid or Accrued",
+        "section": "International",
+        "search_direction": "right",
+    },
 
     # --- Capital Account Analysis ---
     "capital_beginning": {
@@ -253,21 +284,68 @@ FIELD_MAP = {
         "search_direction": "right",
     },
 
+    "item_m": {
+        "label": "Contributed property with a built-in gain or loss",
+        "display_name": "Item M: Contributed Property with Built-in Gain (Loss)",
+        "section": "Capital Account",
+        "search_direction": "right",
+        "reader": "item_m",
+    },
+    "item_n_beginning": {
+        "label": "Net unrecognized Section 704(c) gain or (loss), beginning",
+        "display_name": "Item N: Net Unrecognized Sec. 704(c) Gain (Loss), Beginning",
+        "section": "Capital Account",
+        "search_direction": "right",
+        "reader": "item_n",
+    },
+    "item_n_ending": {
+        "label": "Net unrecognized Section 704(c) gain or (loss), ending",
+        "display_name": "Item N: Net Unrecognized Sec. 704(c) Gain (Loss), Ending",
+        "section": "Capital Account",
+        "search_direction": "right",
+        "reader": "item_n",
+    },
+
     # --- Partner's Share of Liabilities ---
+    # Each has a Beginning and an Ending column. The plain key is the ending amount.
+    "liability_nonrecourse_beginning": {
+        "label": "Nonrecourse, beginning",
+        "display_name": "Liability: Nonrecourse, Beginning",
+        "section": "Liabilities",
+        "search_direction": "right",
+        "reader": "beginning",
+    },
     "liability_nonrecourse": {
         "label": "Nonrecourse",
+        "name": "Nonrecourse, ending",
         "display_name": "Liability: Nonrecourse",
         "section": "Liabilities",
         "search_direction": "right",
     },
+    "liability_qualified_nonrecourse_beginning": {
+        "label": "Qualified nonrecourse financing, beginning",
+        "display_name": "Liability: Qualified Nonrecourse, Beginning",
+        "section": "Liabilities",
+        "search_direction": "right",
+        "reader": "beginning",
+    },
     "liability_qualified_nonrecourse": {
         "label": "Qualified nonrecourse financing",
+        "name": "Qualified nonrecourse financing, ending",
         "display_name": "Liability: Qualified Nonrecourse",
         "section": "Liabilities",
         "search_direction": "right",
     },
+    "liability_recourse_beginning": {
+        "label": "Recourse, beginning",
+        "display_name": "Liability: Recourse, Beginning",
+        "section": "Liabilities",
+        "search_direction": "right",
+        "reader": "beginning",
+    },
     "liability_recourse": {
         "label": "Recourse",
+        "name": "Recourse, ending",
         "display_name": "Liability: Recourse",
         "section": "Liabilities",
         "search_direction": "right",

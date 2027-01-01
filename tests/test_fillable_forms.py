@@ -17,8 +17,7 @@ IDENTITY = {
 }
 AMOUNTS = {k: f"{i + 1},{i + 101}" for i, k in enumerate(
     [k for k, names in gen.FORM_2025_FIELDS.items() if isinstance(names, str)
-     and k != "box_21" and (k.startswith(("box_", "capital_")) or k in (
-         "liability_nonrecourse", "liability_qualified_nonrecourse", "liability_recourse"))])}
+     and k.startswith(("box_", "capital_", "liability_", "item_n_"))])}
 # The capital account adds up (40,100 + 6,200 + 13,300 + 1,400 - 8,500 = 52,500),
 # so its totals check has nothing to flag; every amount is still unique.
 AMOUNTS.update({
@@ -77,19 +76,18 @@ def test_item_j_field_percentages_are_not_amounts(tmp_path):
     assert _value(result, "liability_nonrecourse") == ""
 
 
-def test_both_liability_fields_are_blank_with_a_warning(tmp_path):
+def test_both_liability_fields_are_read(tmp_path):
     result = extract_k1(_fillable(tmp_path, {
         **IDENTITY, "liability_nonrecourse_beginning": "1,100", "liability_nonrecourse": "1,900"}))
-    assert _value(result, "liability_nonrecourse") == ""
-    assert len(_warnings(result, "liability_nonrecourse")) == 1
+    assert _value(result, "liability_nonrecourse_beginning") == "1,100"
+    assert _value(result, "liability_nonrecourse") == "1,900"
 
 
-def test_only_a_beginning_liability_field_is_blank_with_a_warning(tmp_path):
+def test_only_a_beginning_liability_field_leaves_the_ending_one_empty(tmp_path):
     result = extract_k1(_fillable(tmp_path, {
         **IDENTITY, "liability_nonrecourse_beginning": "50,000"}))
+    assert _value(result, "liability_nonrecourse_beginning") == "50,000"
     assert _value(result, "liability_nonrecourse") == ""
-    (warning,) = _warnings(result, "liability_nonrecourse")
-    assert "50,000" in warning
 
 
 def test_values_that_are_also_printed_are_not_read_twice(tmp_path):
@@ -126,8 +124,17 @@ def test_codes_beside_box_11_stay_in_box_20(tmp_path):
 
 @pytest.mark.parametrize("amount", ["2,100", "12500", "-2500", "$12000", "1234.56", "(7)", "20"])
 def test_a_typed_amount_no_box_claims_is_flagged(tmp_path, amount):
-    """Box 21 has no field in this app: say so instead of dropping the amount."""
-    result = extract_k1(_fillable(tmp_path, {**IDENTITY, "box_1": "1,000", "box_21": amount}))
+    """No box of this app is there: say so instead of dropping the amount. (Box 21 was
+    the example until the app learned to read it; its field is moved to an empty spot.)"""
+    path = _fillable(tmp_path, {**IDENTITY, "box_1": "1,000", "box_21": amount})
+    with open(path, "rb") as f:
+        data = f.read()
+    at = data.index(b"/Rect[", data.rindex(b"/V" + gen._pdf_text(amount)) - 900)
+    rect = data[at:data.index(b"]", at) + 1]
+    assert data.count(rect) >= 1
+    with open(path, "wb") as f:
+        f.write(data[:at] + b"/Rect[468 150 574 164]".ljust(len(rect)) + data[at + len(rect):])
+    result = extract_k1(path)
     warnings = [w for w in result.warnings if w.startswith("form_fields:")]
     assert len(warnings) == 1
     assert amount in warnings[0] and "1,000" not in warnings[0]

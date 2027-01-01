@@ -1,4 +1,4 @@
-import re
+from extractor.other_items import find_tax_year
 
 _VENDOR_SIGNATURES = {
     "drake": ["Drake Software", "Drake Tax"],
@@ -7,8 +7,6 @@ _VENDOR_SIGNATURES = {
     "lacerte": ["Lacerte", "Intuit Lacerte"],
     "gosystem": ["GoSystem Tax RS", "Thomson Reuters GoSystem"],
 }
-
-_TAX_YEAR_RE = re.compile(r"\b(20\d{2})\b")
 
 
 def _words_to_text(words: list) -> str:
@@ -25,7 +23,5 @@ def detect_vendor(words: list) -> str:
 
 
 def detect_tax_year(words: list) -> str:
-    """Return 4-digit tax year string detected from word list, or 'unknown'."""
-    text = _words_to_text(words)
-    match = _TAX_YEAR_RE.search(text)
-    return match.group(1) if match else "unknown"
+    """Return the form's own 4-digit tax year, or 'unknown'."""
+    return find_tax_year(words)[0] or "unknown"

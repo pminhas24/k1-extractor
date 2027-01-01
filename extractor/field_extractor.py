@@ -306,6 +306,11 @@ def _inside(obj: dict, box: dict, pad: float = 2.0) -> bool:
             and bx_top - pad <= _vcenter(obj) <= bx_bottom + pad)
 
 
+def is_same_spot(a: dict, b: dict) -> bool:
+    """Is a in the middle of b, such as a word and the single letter it consists of?"""
+    return _inside(a, b, pad=0.5) and abs(a["x0"] - b["x0"]) < 1
+
+
 def _option_state(option_x0: float, row_center: float, boxes: list, marks: list) -> tuple:
     """Return (has_box, checked) for one Item G option whose text starts at option_x0."""
     def in_region(obj):
@@ -645,11 +650,11 @@ def box_number_tokens(words: list, label_bboxes: dict) -> list:
     ]
 
 
-# First label word after each box number. Boxes 21-23 have no field in this app.
+# First label word after each box number. Boxes 22-23 have no field in this app.
 _BOX_LABEL_STARTS = {
     **{key.removeprefix("box_"): field_def["label"].split()[0].lower()
        for key, field_def in FIELD_MAP.items() if key.startswith("box_")},
-    "21": "foreign", "22": "more", "23": "more",
+    "22": "more", "23": "more",
 }
 
 
@@ -752,12 +757,12 @@ def _center_x(word: dict) -> float:
     return (x0 + x1) / 2
 
 
-def beginning_column_words(printed_words: list, label_bbox: dict, words: list) -> list:
-    """Those of a liability row's words that sit in the "Beginning" column.
+def beginning_ending_split(printed_words: list, label_bbox: dict) -> float | None:
+    """x between the "Beginning" and "Ending" columns of a liability row.
 
     Item K1 has a "Beginning ... Ending" header row above the liabilities. The
     columns split halfway between the two headers. Layouts without that header
-    have a single amount per liability, so nothing is in a beginning column."""
+    have a single amount per liability: None."""
     label_mid = _mid(label_bbox)
     headers = [
         (_mid(b), (b["x1"] + e["x0"]) / 2)
@@ -766,10 +771,14 @@ def beginning_column_words(printed_words: list, label_bbox: dict, words: list) -
         and e["x0"] > b["x1"] and abs(_mid(e) - _mid(b)) < 3
         and 0 < label_mid - _mid(b) <= _LIABILITY_HEADER_MAX
     ]
-    if not headers:
-        return []
-    split = max(headers)[1]
-    return [w for w in words if _center_x(w) < split]
+    return max(headers)[1] if headers else None
+
+
+def split_columns(words: list, split: float) -> tuple:
+    """(beginning, ending, words printed across the line between them)."""
+    across = [w for w in words if "form_rect" not in w and w["x0"] < split < w["x1"]]
+    rest = [w for w in words if w not in across]
+    return [w for w in rest if _center_x(w) < split], [w for w in rest if _center_x(w) >= split], across
 
 
 # Capital account and liability rows (Items L and K1) are only about 12pt apart
@@ -777,7 +786,7 @@ def beginning_column_words(printed_words: list, label_bbox: dict, words: list) -
 # that runs from the row above down to a rule just under the label. So these
 # rows never use the "below" rule. A value belongs to the row whose label line
 # it is on, from _ROW_ABOVE above that line to _SAME_LINE_TOLERANCE below it.
-_ROW_PREFIXES = ("capital_", "liability_")
+_ROW_PREFIXES = ("capital_", "liability_", "item_n_")
 _ROW_ABOVE = 8.0
 
 

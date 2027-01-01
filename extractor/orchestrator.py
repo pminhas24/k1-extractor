@@ -5,14 +5,17 @@ import pdfplumber
 
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
-from extractor.fingerprint import detect_vendor, detect_tax_year
+from extractor.fingerprint import detect_vendor
 from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
 from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
+from extractor.other_items import find_tax_year, item_n_labels, read_item_j, read_item_m, read_ticked
 from extractor.identity import find_tin, item_area_bottom, looks_like_address, tin_words
 from extractor.field_extractor import (
     find_field_label,
+    find_label_position,
+    is_same_spot,
     read_item_g,
     find_value_right,
     text_lines_below,
@@ -24,7 +27,8 @@ from extractor.field_extractor import (
     column_right_limits,
     place_amounts,
     box_number_tokens,
-    beginning_column_words,
+    beginning_ending_split,
+    split_columns,
     doubtful_small_numbers,
     form_text_ids,
     is_amount_word,
@@ -192,8 +196,9 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     # where the NEXT field's label sits (in any order) so codes never bleed past it.
     label_bboxes = {
         field_key: find_field_label(printed_words, field_def)
-        for field_key, field_def in FIELD_MAP.items()
+        for field_key, field_def in FIELD_MAP.items() if "reader" not in field_def
     }
+    label_bboxes.update(item_n_labels(printed_words))
     # 2025 Item G: checkboxes instead of text. None means no Item G row on this
     # page group, so partner_type falls back to the legacy Item H text label.
     item_g = read_item_g(printed_words, checkboxes)
@@ -217,9 +222,17 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     # Every amount word goes to exactly one label: same line to its left, else the
     # nearest label just above it, within its own column. Labels' own words
     # ("179", "1250") and check marks are never amounts.
-    mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS}
+    # In a check-mark font the letter behind a tick is often "4": not a number.
+    ticks = [m for m in (checkboxes or {}).get("marks", []) if m.get("standalone")]
+    mark_ids = {id(w) for w in printed_words if w.get("text", "").strip() in MARK_TEXTS
+                or len(w["text"]) == 1 and any(is_same_spot(w, m) for m in ticks)}
+    # The form's last line ("... Instructions for Form 1065.") is right below Item N.
+    last_line = find_label_position(printed_words, "For Paperwork Reduction Act Notice")
+    below_ids = set()
+    if last_line and all(bb["doctop"] < last_line["doctop"] for bb in found_labels.values()):
+        below_ids = {id(w) for w in printed_words if w["doctop"] >= last_line["doctop"] - 3}
     placed, unclear = place_amounts(all_words, found_labels,
-                           exclude_word_ids=structural_ids | mark_ids,
+                           exclude_word_ids=structural_ids | mark_ids | below_ids,
                            limits=right_limits)
 
     # "See Stmt 24" names a page, not an amount.
@@ -231,7 +244,78 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                                   accepts=is_reference_word)
 
     claimed_ids = set()     # words some box has read or flagged
+
+    def read_amount(field_key, label_bbox, box_words, near, referring):
+        """One amount box: its value, or blank with a warning that says what was found.
+        near: words close to this row but not clearly on its line. referring: words
+        such as "STMT" where the amount belongs."""
+        right_limit = right_limits.get(field_key, right_limits.get(field_key.removesuffix("_beginning")))
+        doubtful = doubtful_small_numbers(
+            box_words, printed_words, label_bbox, right_limit,
+            own_number=field_key.removeprefix("box_"), label_ids=structural_ids,
+            reference_ids=reference_ids)
+        # An amount near a capital or liability row but not on its line
+        # (or on two rows' lines at once) could be this row's or the next
+        # one's: never guessed. Beside a clear amount of this row, a
+        # doubtful small number there (a page number, a check mark) is not
+        # an amount.
+        if near and any(w not in doubtful for w in box_words):
+            not_amounts = doubtful_small_numbers(
+                near, printed_words, label_bbox, right_limit,
+                own_number="", label_ids=structural_ids)
+            near = [w for w in near if w not in not_amounts]
+        if near:
+            fields[field_key] = read("", "low", box_words + near)
+            found = [w["text"] for w in box_words + near]
+            warnings.append(
+                f"{field_key}: found {', '.join(found)} close to this row but not clearly "
+                f"on its line, so it may belong to the row next to it. Check the PDF "
+                f"and enter it by hand."
+            )
+            return
+        if doubtful and len(doubtful) == len(box_words):
+            fields[field_key] = read("", "low", box_words)
+            refers = [reference_text(printed_words, referring[0], structural_ids)] \
+                if referring else []
+            numbers = [w["text"] for w in doubtful if not any(w["text"] in r.split() for r in refers)]
+            warnings.append(
+                f"{field_key}: found {', '.join(refers + numbers)}, which could "
+                f"be an amount, a box number or a statement number. Check the PDF "
+                f"and enter it by hand."
+            )
+            return
+        # Next to a clear amount, a doubtful number is the box number.
+        box_words = [w for w in box_words if w not in doubtful]
+        values, unread = _placed_amounts(box_words)
+        if unread:
+            fields[field_key] = read("", "low", box_words)
+            warnings.append(
+                f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
+                f"clear amount. Check the PDF and enter it by hand."
+            )
+        elif not values and referring:
+            fields[field_key] = read("", "low", referring)
+            warnings.append(
+                f"{field_key}: found "
+                f"\"{reference_text(printed_words, referring[0], structural_ids)}\" instead "
+                f"of an amount. Look up the amount on that page and enter it by hand."
+            )
+        elif not values:
+            fields[field_key] = FieldValue(value="", confidence="not_found")
+        elif len(values) == 1:
+            fields[field_key] = read(
+                values[0], _confidence(field_key, label_bbox, bounds, warnings), box_words)
+        else:
+            fields[field_key] = read("", "low", box_words)
+            warnings.append(
+                f"{field_key}: found more than one amount for this box "
+                f"({', '.join(values)}). Check the PDF and enter the right one by hand."
+            )
+
     for field_key, field_def in FIELD_MAP.items():
+        if "reader" in field_def and field_def["reader"] != "item_n":
+            fields.setdefault(field_key, FieldValue(value="", confidence="not_found"))
+            continue
         direction = field_def["search_direction"]
         is_multi = field_def.get("multi_code", False)
 
@@ -303,82 +387,25 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
 
         if field_key not in _NON_AMOUNT_FIELDS:
             # Amount field: use the amount words placed under this label.
-            claimed_ids.update(id(w) for w in placed.get(field_key, []))
-            claimed_ids.update(id(w) for w in unclear.get(field_key, []))
-            box_words = placed.get(field_key, [])
-            doubtful = doubtful_small_numbers(
-                box_words, printed_words, label_bbox, right_limits[field_key],
-                own_number=field_key.removeprefix("box_"), label_ids=structural_ids,
-                reference_ids=reference_ids)
-            # An amount near a capital or liability row but not on its line
-            # (or on two rows' lines at once) could be this row's or the next
-            # one's: never guessed. Beside a clear amount of this row, a
-            # doubtful small number there (a page number, a check mark) is not
-            # an amount.
+            own = placed.get(field_key, [])
             near = unclear.get(field_key, [])
-            if near and any(w not in doubtful for w in box_words):
-                not_amounts = doubtful_small_numbers(
-                    near, printed_words, label_bbox, right_limits[field_key],
-                    own_number="", label_ids=structural_ids)
-                near = [w for w in near if w not in not_amounts]
-            if near:
-                fields[field_key] = read("", "low", box_words + near)
-                found = [w["text"] for w in box_words + near]
-                warnings.append(
-                    f"{field_key}: found {', '.join(found)} close to this row but not clearly "
-                    f"on its line, so it may belong to the row next to it. Check the PDF "
-                    f"and enter it by hand."
-                )
+            referring = references.get(field_key, [])
+            claimed_ids.update(id(w) for w in own + near)
+            split = beginning_ending_split(printed_words, label_bbox) if field_key.startswith("liability_") else None
+            if split is None:
+                read_amount(field_key, label_bbox, own, near, referring)
                 continue
-            if doubtful and len(doubtful) == len(box_words):
-                fields[field_key] = read("", "low", box_words)
-                refers = [reference_text(printed_words, references[field_key][0], structural_ids)] \
-                    if references.get(field_key) else []
-                numbers = [w["text"] for w in doubtful if not any(w["text"] in r.split() for r in refers)]
-                warnings.append(
-                    f"{field_key}: found {', '.join(refers + numbers)}, which could "
-                    f"be an amount, a box number or a statement number. Check the PDF "
-                    f"and enter it by hand."
-                )
-                continue
-            # Next to a clear amount, a doubtful number is the box number.
-            box_words = [w for w in box_words if w not in doubtful]
-            values, unread = _placed_amounts(box_words)
-            beginning = []
-            if field_key.startswith("liability_"):
-                beginning = beginning_column_words(printed_words, label_bbox, box_words)
-            if beginning:
-                # The export holds one amount per liability, so a beginning
-                # balance must never be passed off as the ending one.
-                fields[field_key] = read("", "low", box_words)
-                warnings.append(
-                    f"{field_key}: found {', '.join(values + unread)}, including an amount in "
-                    f"the Beginning column. Check the PDF and enter the ending amount by hand."
-                )
-            elif unread:
-                fields[field_key] = read("", "low", box_words)
-                warnings.append(
-                    f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
-                    f"clear amount. Check the PDF and enter it by hand."
-                )
-            elif not values and references.get(field_key):
-                fields[field_key] = read("", "low", references[field_key])
-                warnings.append(
-                    f"{field_key}: found "
-                    f"\"{reference_text(printed_words, references[field_key][0], structural_ids)}\" instead "
-                    f"of an amount. Look up the amount on that page and enter it by hand."
-                )
-            elif not values:
-                fields[field_key] = FieldValue(value="", confidence="not_found")
-            elif len(values) == 1:
-                fields[field_key] = read(
-                    values[0], _confidence(field_key, label_bbox, bounds, warnings), box_words)
-            else:
-                fields[field_key] = read("", "low", box_words)
-                warnings.append(
-                    f"{field_key}: found more than one amount for this box "
-                    f"({', '.join(values)}). Check the PDF and enter the right one by hand."
-                )
+            # Item K1: a Beginning and an Ending column, each read on its own.
+            columns = [split_columns(words, split) for words in (own, near, referring)]
+            across = columns[0][2] + columns[1][2]
+            for key, side in ((f"{field_key}_beginning", 0), (field_key, 1)):
+                if across:
+                    fields[key] = read("", "low", across)
+                    warnings.append(
+                        f"{key}: found {', '.join(w['text'] for w in across)} between the Beginning and "
+                        f"Ending columns. Check the PDF and enter it by hand.")
+                else:
+                    read_amount(key, label_bbox, *(words[side] for words in columns))
             continue
 
         if direction == "right":
@@ -439,7 +466,20 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     if total_warning:
         warnings.append(total_warning)
 
-    # A dollar amount typed into a field that no box above claimed (Box 21, or a
+    answers = {key: read_ticked(printed_words, label, checkboxes)
+               for key, label in (("final_k1", "Final K-1"), ("amended_k1", "Amended K-1"))}
+    answers["item_m"] = read_item_m(printed_words, checkboxes)
+    for field_key, (value, mark, problem) in answers.items():
+        fields[field_key] = read(value, "low" if problem else "high" if value else "not_found", [mark])
+        if problem:
+            warnings.append(f"{field_key}: {problem}")
+    shares, share_words, share_warnings, share_ids = read_item_j(all_words, found_labels)
+    for field_key, fv in shares.items():
+        fields[field_key] = read(fv.value, fv.confidence, share_words[field_key])
+    warnings += share_warnings
+    claimed_ids |= share_ids
+
+    # A dollar amount typed into a field that no box above claimed (a
     # layout this app doesn't know) must not vanish without a word.
     unclaimed = unclaimed_form_amounts(
         all_words, claimed_ids, found_labels,
@@ -559,7 +599,14 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
         form_problems = [p for i in page_indices for p in page_forms[i]["problems"]]
 
     fields, warnings = _extract_fields(all_w, bounds, checkboxes, page_number=main + 1)
-    if group.kind != FORM:
+    fields["tax_year"] = FieldValue(value="", confidence="not_found")
+    if group.kind == FORM:
+        year, year_words, problem = find_tax_year(raw_pages[main][1])
+        box = _place(year_words)
+        fields["tax_year"] = FieldValue(year, "low" if problem else "high", main + 1 if box else 0, box=box)
+        if problem:
+            warnings.append(f"tax_year: {problem}")
+    else:
         warnings = []       # nothing was read: one reason is clearer than a list of missing items
     warnings = _page_warnings(group, looks) + [_form_warning(p) for p in form_problems] + warnings
 
@@ -638,7 +685,7 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 words = raw_pages[group.main_page_index][1]
                 vendor = detect_vendor(words)
                 # A date on a letter or a scanner's stamp is not the K-1's year.
-                tax_year = detect_tax_year(words) if group.kind == FORM else "unknown"
+                tax_year = (find_tax_year(words)[0] if group.kind == FORM else "") or "unknown"
                 bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
                     result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,

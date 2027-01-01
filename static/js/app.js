@@ -503,7 +503,7 @@ function valueHtml(field, fv, id, extra = '', label = '') {
     class="value ${field.text ? '' : 'amount'} ${state} ${outcome === 'saved' ? 'saved' : ''}"
     aria-label="${escapeHtml(label)}" placeholder="${BLANK}" autocomplete="off" spellcheck="false"`;
   const input = field.text
-    ? `<textarea rows="1" ${attrs} ${field.editable ? '' : 'readonly'}>${escapeHtml(value)}</textarea>`
+    ? `<textarea rows="1" ${attrs}>${escapeHtml(value)}</textarea>`
     : `<input type="text" ${attrs} value="${escapeHtml(value)}" />`;
   const original = !fv.corrected ? '' : `<span class="original">${fv.original == null ? 'Added by hand'
     : `Read from the PDF: ${escapeHtml(String(fv.original).trim() || 'blank')}`}</span>`;
@@ -526,8 +526,12 @@ function addCodeHtml(field, label) {
   </div>`;
 }
 
+// An unreadable PDF has no field for the year, only the year itself.
+const fieldOf = (k, field) => k.fields[field.key]
+  || (field.key === 'tax_year' ? { value: k.tax_year === 'unknown' ? '' : k.tax_year } : undefined);
+
 function fieldHtml(k, field, showEmpty) {
-  const fv = field.key === 'tax_year' ? { value: k.tax_year === 'unknown' ? '' : k.tax_year } : k.fields[field.key];
+  const fv = fieldOf(k, field);
   const notes = k.notes.filter(n => n.field === field.key);
   const values = Array.isArray(fv) ? fv : [fv || { value: '' }];
   const filled = values.some(v => v.value || v.corrected);
@@ -852,8 +856,7 @@ $('btn-to-export').addEventListener('click', async () => {
     // "Let me choose" starts from what the default shows; ID numbers start
     // ticked, because leaving them out has to be a decision.
     exportChoice.picked = new Set(FIELDS.filter(f => f.is_id || k1s.some(k => {
-      const fv = f.key === 'tax_year' ? { value: k.tax_year } : k.fields[f.key];
-      return [fv || {}].flat().some(v => v.value);
+      return [fieldOf(k, f) || {}].flat().some(v => v.value);
     })).map(f => f.key));
   }
   renderExport();

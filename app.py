@@ -35,7 +35,8 @@ app = Flask(
 )
 app.secret_key = os.environ.get("FLASK_SECRET", os.urandom(24))
 
-_IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "partnership_ein"})
+# Kept on the result itself too (headings, Excel).
+_IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "partnership_ein", "tax_year"})
 
 # In-memory session store keyed by session UUID.
 _sessions: dict = {}
@@ -368,6 +369,13 @@ def _asked_k1() -> tuple:
     return body, _get_session()["results"].get(fid) if isinstance(fid, str) else None
 
 
+def _keep_identity(result: dict, key: str) -> None:
+    """Names, ID numbers and the year are also on the result itself: keep them the same."""
+    if key in _IDENTITY_KEYS:
+        value = result["fields"][key]["value"]
+        result[key] = value or "unknown" if key == "tax_year" else value
+
+
 @app.route("/edit", methods=["POST"])
 def edit():
     body, result = _asked_k1()
@@ -380,10 +388,15 @@ def edit():
     # "—" is how the preview and Excel show a blank, never a value of its own.
     if str(new_value).strip() == "—":
         return jsonify({"error": "'—' is the blank placeholder, not a value"}), 400
+    if result and field_key == "tax_year" and field_key not in result["fields"]:
+        year = result["tax_year"]      # a PDF that failed halfway has no such field yet
+        result["fields"][field_key] = {"value": "" if year == "unknown" else year, "confidence": "high", "corrected": False}
     if not result or field_key not in result["fields"]:
         return jsonify({"error": "unknown file_id or field_key"}), 404
 
     fv = result["fields"][field_key]
+    if field_key == "tax_year" and not re.fullmatch(r"(?:(?:19|20)\d\d)?", new_value.strip()):
+        return jsonify({"error": "Enter the tax year as four digits, such as 2025."}), 400
     before = {"field": field_key, "value": copy.deepcopy(fv), "warnings": list(result.get("warnings", []))}
     code = body.get("code")
     changes_listed_code = False
@@ -410,9 +423,7 @@ def edit():
     else:
         fv["value"] = new_value
         fv["corrected"] = True
-        # Names and ID numbers are also kept on the result itself (headings, Excel).
-        if field_key in _IDENTITY_KEYS:
-            result[field_key] = new_value
+        _keep_identity(result, field_key)
 
     # A value corrected by hand has been checked by a person, so its own
     # warnings (Item G unreadable, low confidence, more than one amount, ...)
@@ -444,8 +455,7 @@ def undo():
     last = result["history"].pop()
     key = last["field"]
     result["fields"][key], result["warnings"] = last["value"], last["warnings"]
-    if key in _IDENTITY_KEYS:
-        result[key] = last["value"]["value"]
+    _keep_identity(result, key)
     result["reviewed"] = False
     return jsonify({"ok": True, "field_key": key})
 

@@ -21,7 +21,8 @@ def _all_fields():
 def test_fields_are_grouped_and_empty_boxes_hidden_at_first():
     out = run_app(preview=[k1(fields=_all_fields(), notes=[("partner_type", "Check Item G.")])])
     assert out["groups"] == ["Partnership", "Partner", "Income", "Deductions and other",
-                             "Capital account", "Liabilities"]
+                             "Share of profit, loss and capital", "Capital account", "Liabilities",
+                             "Built-in gain or loss"]
     # Filled (a printed 0 counts), flagged, and the tax year.
     assert set(out["fields"]) == {"tax_year", "partner_name", "partner_type", "box_1", "box_14", "capital_ending"}
 
@@ -125,7 +126,8 @@ def test_next_after_a_fix_goes_to_the_warning_that_took_its_place():
 @needs_node
 def test_sections_are_split_into_two_fixed_columns_in_form_order():
     out = run_app(preview=[k1(fields=_all_fields())])
-    assert out["columns"] == [["Partnership", "Partner", "Income"], ["Deductions and other", "Capital account", "Liabilities"]]
+    assert out["columns"] == [["Partnership", "Partner", "Income"], ["Deductions and other",
+        "Share of profit, loss and capital", "Capital account", "Liabilities", "Built-in gain or loss"]]
     out = run_app(preview=[k1(fields=_all_fields())], steps=[["check", "show-empty", True]])
     assert list(out["fields"])[:2] == ["partnership_ein", "partnership_name"]
 

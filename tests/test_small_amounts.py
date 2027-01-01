@@ -66,12 +66,12 @@ def test_small_capital_and_liability_amounts(tmp_path):
 
 
 @pytest.mark.parametrize("ending", [None, "7,000"])
-def test_a_small_beginning_liability_is_flagged(tmp_path, ending):
+def test_a_small_beginning_liability_stays_in_its_own_column(tmp_path, ending):
     row = LIABILITY_ROWS["liability_nonrecourse"]
     text = [_text_in_box(215.2, *row, "5")] + ([_text_in_box(302.4, *row, ending)] if ending else [])
     result = extract_k1(_form_pdf(tmp_path, {"text": text}))
-    assert _value(result, "liability_nonrecourse") == ""
-    assert len(_warnings(result, "liability_nonrecourse")) == 1
+    assert _value(result, "liability_nonrecourse_beginning") == "5"
+    assert _value(result, "liability_nonrecourse") == (ending or "")
 
 
 def test_an_empty_form_reads_no_box_number_as_an_amount(tmp_path):

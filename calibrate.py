@@ -54,6 +54,8 @@ def calibrate(samples_dir: str, tax_year: str) -> dict:
                 all_words = raw_pages[groups[0].main_page_index][1]
 
                 for field_key, field_def in FIELD_MAP.items():
+                    if "reader" in field_def:
+                        continue      # not found by its label
                     bbox = find_field_label(all_words, field_def)
                     if bbox:
                         field_coords[field_key].append({
