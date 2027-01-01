@@ -12,6 +12,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+import checks
 import client_files
 import page_images
 from version import VERSION
@@ -336,6 +337,7 @@ def _with_originals(result: dict) -> dict:
 @app.route("/preview")
 def preview():
     data = _get_session()
+    warnings = checks.all_warnings(data["results"])
     return jsonify([
         {
             **{k: v for k, v in result.items() if k not in ("as_read", "history")},
@@ -345,7 +347,8 @@ def preview():
             "file_id": fid,
             "pages": _pages_of(data, fid, result),
             # The same warnings and errors in plain English, tied to their field.
-            "notes": review_notes(result["warnings"], result["fields"]),
+            "warnings": warnings[fid],
+            "notes": review_notes(warnings[fid], result["fields"]),
             "problems": [problem_text(e) for e in result["errors"]],
         }
         for fid, result in data["results"].items()
@@ -481,7 +484,9 @@ def _export_request() -> tuple:
     if layout not in LAYOUTS or show not in ("filled", "all", "choose") or not picked <= set(ALL_FIELDS):
         raise ValueError("unknown export choice")
     names = {u["path"]: u.get("label", u["name"]) for u in data["uploads"].values()}
-    return [_dict_to_result(d) for d in data["results"].values()], layout, Choice(show, picked), names
+    warnings = checks.all_warnings(data["results"])
+    results = [_dict_to_result({**d, "warnings": warnings[fid]}) for fid, d in data["results"].items()]
+    return results, layout, Choice(show, picked), names
 
 
 @app.route("/export/counts")
