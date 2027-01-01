@@ -1,4 +1,5 @@
 import copy
+import datetime
 import io
 import os
 import re
@@ -15,6 +16,7 @@ from werkzeug.utils import secure_filename
 import checks
 import client_files
 import page_images
+import saved_work
 from version import VERSION
 from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
@@ -80,6 +82,8 @@ def _keep_out_of_browser_cache(response):
 def _cleanup_uploads(data: dict) -> None:
     """Delete the uploaded PDFs that were not read (the others are already gone)."""
     for upload in data.get("uploads", {}).values():
+        if upload.get("opened"):
+            continue      # from a saved-work file: there never was a PDF
         client_files.delete_folder(os.path.dirname(upload["path"]), wait=0)
 
 
@@ -138,6 +142,7 @@ def _result_to_dict(result, boxes: bool = True) -> dict:
         "warnings": result.warnings,
         "errors": result.errors,
         "calibrated": getattr(result, "calibrated", True),
+        "form": "1065",
         "form_page": result.form_page,
         "pages_used": [i + 1 for i in result.pages_used],
         # For the Review screen: the values before any correction, what each
@@ -394,11 +399,13 @@ def edit():
     if result and field_key == "tax_year" and field_key not in result["fields"]:
         year = result["tax_year"]      # a PDF that failed halfway has no such field yet
         result["fields"][field_key] = {"value": "" if year == "unknown" else year, "confidence": "high", "corrected": False}
+    if len(new_value) > saved_work.MAX_TEXT:
+        return jsonify({"error": "this text is too long"}), 400
     if not result or field_key not in result["fields"]:
         return jsonify({"error": "unknown file_id or field_key"}), 404
 
     fv = result["fields"][field_key]
-    if field_key == "tax_year" and not re.fullmatch(r"(?:(?:19|20)\d\d)?", new_value.strip()):
+    if field_key == "tax_year" and not saved_work.YEAR_RE.fullmatch(new_value):
         return jsonify({"error": "Enter the tax year as four digits, such as 2025."}), 400
     before = {"field": field_key, "value": copy.deepcopy(fv), "warnings": list(result.get("warnings", []))}
     code = body.get("code")
@@ -473,6 +480,45 @@ def reviewed():
         return jsonify({"error": "a K-1 that could not be read can't be reviewed"}), 400
     result["reviewed"] = body["reviewed"]
     return jsonify({"ok": True})
+
+
+def _labels(data: dict) -> dict:
+    """{upload id: the PDF's name as the user knows it}"""
+    return {fid: u.get("label", u["name"]) for fid, u in data["uploads"].items()}
+
+
+@app.route("/save")
+def save():
+    """Everything on the Review screen as one file, without the PDFs."""
+    data = _get_session()
+    if not data["results"]:
+        return jsonify({"error": "there is nothing to save"}), 400
+    return send_file(io.BytesIO(saved_work.dump(data["results"], _labels(data))), mimetype="application/octet-stream",
+                     as_attachment=True, download_name=f"K-1 work {datetime.date.today()}{saved_work.EXTENSION}", max_age=0)
+
+
+def _sent_saved_work() -> tuple:
+    """The saved-work file in the request's body, checked. Raises BadFile. It is sent as
+    the plain body, because a form upload this large would pass through a temp file."""
+    if not 0 < (request.content_length or 0) <= saved_work.MAX_SIZE:
+        raise saved_work.BadFile(saved_work.TOO_LARGE if request.content_length else saved_work.NOT_OURS)
+    return saved_work.load(request.get_data(cache=False))
+
+
+@app.route("/open", methods=["POST"])
+def open_saved():
+    """Replace what is on the Review screen with a saved-work file, or change nothing."""
+    try:
+        names, results = _sent_saved_work()
+    except saved_work.BadFile as exc:
+        return jsonify({"error": str(exc)}), 400
+    data = _get_session()
+    _forget_everything(data)
+    data["uploads"] = {fid: {"path": f"saved:{fid}", "name": name, "label": name, "read": True, "opened": True}
+                       for fid, name in names.items()}
+    data["results"] = results
+    data["status"] = dict.fromkeys(names, "done")
+    return jsonify({"files": names})
 
 
 def _export_request() -> tuple:

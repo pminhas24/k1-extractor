@@ -64,6 +64,10 @@ async function fetch(url, opts = {}) {
   if (url === '/preview') body = preview;
   if (url === '/upload') { uploads++; body = { file_ids: files.map((_, i) => `f${i + 1}`) }; }
   if (url.startsWith('/export/counts')) body = input.counts || { shown: 0, hidden: 0, kept: [], left_out: [] };
+  if (url === '/open') {
+    return { ok: status === 200, status, json: async () => (status === 200
+      ? { files: { f1: 'saved.pdf' } } : { error: 'This saved-work file is damaged.' }) };
+  }
   if (url === '/status') body = Object.fromEntries(files.map((_, i) => [`f${i + 1}`, 'done']));
   if (url === '/edit') {
     posts.push(JSON.parse(opts.body));
@@ -96,6 +100,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 const actions = {
   choose: chosen => $('file-input').fire('change', {
     target: { value: 'x', files: chosen.map(f => ({ size: 2048, lastModified: 1, ...f })) } }),
+  openSaved: async name => { await $('saved-input').fire('change', { target: { value: 'x', files: [{ name }] } }); await settle(); },
   remove: i => $('file-list').querySelectorAll('[data-remove]')[i].click(),
   drop: dropped => document.fire('drop', {
     dataTransfer: { files: dropped.map(f => ({ size: 2048, lastModified: 1, ...f })) } }),
@@ -139,8 +144,9 @@ function report() {
     screen: ['upload', 'review', 'export'].find(s => !$(`screen-${s}`).hidden),
     step: document.querySelectorAll('[aria-current="step"]').map(e => e.id),
     focus: document.activeElement && document.activeElement.id,
-    messages: Object.fromEntries(['upload-error', 'upload-note', 'check-banner', 'review-alert',
+    messages: Object.fromEntries(['upload-error', 'upload-note', 'check-banner', 'review-alert', 'opened-note',
       'save-status', 'export-summary', 'export-warning'].map(id => [id, isShown($(id)) ? $(id).textContent : null])),
+    savesAsked: $('save-link').clicks,
     pickerClicks: $('file-input').clicks,
     fileList: $('file-list').children.map(text),
     fileListHtml: $('file-list').innerHTML,

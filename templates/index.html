@@ -39,7 +39,11 @@
     </button>
     <input type="file" id="file-input" multiple accept=".pdf" hidden />
     <input type="file" id="folder-input" accept=".pdf" webkitdirectory multiple hidden />
-    <button type="button" id="btn-folder" class="btn-link">Choose a whole folder instead</button>
+    <div class="other-ways">
+      <button type="button" id="btn-folder" class="btn-link">Choose a whole folder instead</button>
+      <button type="button" id="btn-open-saved" class="btn-link">Open saved work</button>
+    </div>
+    <input type="file" id="saved-input" accept=".k1work" hidden />
 
     <p id="upload-note" class="message" role="status" hidden></p>
     <ul id="file-list" class="file-list" aria-label="Chosen files"></ul>
@@ -47,11 +51,11 @@
   </div>
 
   <dialog id="confirm-clear" aria-labelledby="confirm-title">
-    <h2 id="confirm-title">Clear your corrections?</h2>
+    <h2 id="confirm-title">Clear your work?</h2>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
-      <button type="button" id="btn-keep" class="btn">Keep corrections</button>
-      <button type="button" id="btn-clear" class="btn btn-primary">Clear and read again</button>
+      <button type="button" id="btn-keep" class="btn">Keep my work</button>
+      <button type="button" id="btn-clear" class="btn btn-primary">Clear and continue</button>
     </div>
   </dialog>
 
@@ -81,7 +85,13 @@
     </label>
     <button type="button" id="btn-to-export" class="btn btn-primary">Continue to export</button>
   </div>
-  <p id="check-banner" class="message">Please check these values against the PDF before using them.</p>
+  <div class="save-row">
+    <p id="check-banner" class="message">Please check these values against the PDF before using them.</p>
+    <button type="button" id="btn-save-work" class="btn">Save my work</button>
+    <p id="save-note">The saved file holds client data and is <strong>not encrypted</strong>. The PDFs are not in it.</p>
+    <a id="save-link" href="/save" hidden>Saved work</a>
+  </div>
+  <p id="opened-note" class="message" hidden></p>
   <p id="review-alert" class="message message-error" role="alert" hidden></p>
   <p id="save-status" class="visually-hidden" role="status"></p>
 
@@ -129,6 +139,7 @@
     <dt><kbd>Alt</kbd> <kbd>R</kbd></dt><dd>Mark as reviewed</dd>
     <dt><kbd>Enter</kbd></dt><dd>Save the value you typed</dd>
     <dt><kbd>Esc</kbd></dt><dd>Leave the value as it was</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>S</kbd></dt><dd>Save my work to a file</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo the last correction of this K-1</dd>
   </dl>
   <div class="dialog-actions"><button type="button" id="btn-close-shortcuts" class="btn">Close</button></div>

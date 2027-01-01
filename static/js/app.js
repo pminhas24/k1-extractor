@@ -16,7 +16,7 @@ function renderSteps() {
   SCREENS.forEach(s => {
     const step = $(`step-${s}`);
     const done = SCREENS.indexOf(s) < SCREENS.indexOf(screen)
-      || (screen === 'upload' && s === 'review' && filesRead !== null && selectedFiles.length > 0);
+      || (screen === 'upload' && s === 'review' && filesRead !== null && (selectedFiles.length > 0 || openedWork));
     if (s === screen) step.setAttribute('aria-current', 'step');
     else step.removeAttribute('aria-current');
     step.classList.toggle('done', done);
@@ -41,6 +41,7 @@ function showMessage(id, text) {
 let selectedFiles = [];
 let filesRead = null;    // the files behind the K-1s on Review; null when there are none
 let reading = false;
+let openedWork = false;  // the K-1s on Review come from a saved-work file, so there are no PDFs
 let fileNames = {};  // upload id -> the name the user knows the file by
 
 function formatSize(bytes) {
@@ -169,17 +170,59 @@ async function waitUntilRead(ids) {
 
 const countCorrections = () => k1s.flatMap(k => Object.values(k.fields).flat()).filter(fv => fv.corrected).length;
 
+// Replacing the K-1s on Review never happens without asking, once there is work in them.
+let afterConfirm = null;
+function askBeforeClearing(why, action) {
+  const corrections = countCorrections();
+  const ticked = k1s.filter(k => k.reviewed).length;
+  if (!corrections && !ticked) return action();
+  const work = [corrections && `the ${plural(corrections, 'correction')} you made`,
+    ticked && `${plural(ticked, 'reviewed mark')}`].filter(Boolean).join(' and ');
+  $('confirm-text').textContent = `${why} That clears ${work}.`;
+  afterConfirm = action;
+  return $('confirm-clear').showModal();
+}
+
 // Forward from Upload. Files that were already read are not read again, so
 // corrections stay; new files replace them, but never without asking.
 function goForward() {
-  if (!selectedFiles.length || reading) return null;
+  if (reading) return null;
+  if (openedWork && !selectedFiles.length) return showScreen('review');
+  if (!selectedFiles.length) return null;
   if (!filesChanged()) return showScreen('review');
-  const corrections = countCorrections();
-  if (!corrections) return readPdfs();
-  $('confirm-text').textContent = `The files changed, so they need to be read again. That clears the ${
-    plural(corrections, 'correction')} you made.`;
-  return $('confirm-clear').showModal();
+  return askBeforeClearing(openedWork ? 'The PDFs will take the place of the work you opened.'
+    : 'The files changed, so they need to be read again.', readPdfs);
 }
+
+// ── Saved work ──
+async function openSavedWork(file) {
+  showMessage('upload-error', '');
+  showMessage('upload-note', '');
+  let answer;
+  try {
+    const resp = await fetch('/open', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    answer = await resp.json();
+    if (!resp.ok) return showMessage('upload-error', `${file.name}: ${answer.error}`);
+    await loadPreview();
+  } catch {
+    return showMessage('upload-error', NOT_RESPONDING);
+  }
+  fileNames = answer.files;
+  selectedFiles = [];
+  filesRead = [];
+  openedWork = true;
+  drawnId = null;
+  renderFileList();
+  openReview();
+  return null;
+}
+$('btn-open-saved').addEventListener('click', () => $('saved-input').click());
+$('saved-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) return askBeforeClearing('The saved work will take the place of the K-1s that are open now.', () => openSavedWork(file));
+  return null;
+});
 
 async function readPdfs() {
   reading = true;
@@ -194,6 +237,7 @@ async function readPdfs() {
   try {
     await request('/reset', { method: 'POST' });
     filesRead = null;
+    openedWork = false;
     k1s = [];
     const formData = new FormData();
     selectedFiles.forEach(f => formData.append('files', f));
@@ -222,7 +266,7 @@ $('btn-process').addEventListener('click', goForward);
 $('btn-keep').addEventListener('click', () => $('confirm-clear').close());
 $('btn-clear').addEventListener('click', () => {
   $('confirm-clear').close();
-  return readPdfs();
+  return afterConfirm();
 });
 
 async function goBackTo(name) {
@@ -282,6 +326,8 @@ function openReview() {
   $('show-empty').checked = false;
   selectK1(k1s[0].file_id);
   const failed = k1s.filter(k => k.problems.length);
+  showMessage('opened-note', openedWork
+    ? 'This is saved work. The PDFs are not in the file, so they can\'t be shown here. Keep them open beside the app.' : '');
   showMessage('review-alert', failed.length
     ? `${plural(failed.length, 'K-1')} could not be read: ${[...new Set(failed.map(fileName))].join(', ')}` : '');
   showScreen('review');
@@ -332,7 +378,7 @@ function renderPage() {
   $('zoom-in').disabled = zoom === ZOOMS.at(-1);
   $('page-hint').textContent = pageHint(k, page);
   if (!page || page.problem) {
-    $('page-view').innerHTML = `<p class="nothing">${escapeHtml(page ? page.problem : NO_PAGE)}</p>`;
+    $('page-view').innerHTML = `<p class="nothing">${escapeHtml(page ? page.problem : openedWork ? SAVED_NO_PAGE : NO_PAGE)}</p>`;
     return;
   }
   let mark = '';
@@ -352,6 +398,7 @@ function renderPage() {
   }
 }
 
+const SAVED_NO_PAGE = 'The PDF is not part of a saved-work file. Open the PDF itself to compare.';
 const NO_PAGE = 'There is no page to show for this K-1.';
 
 function choosePlace(input) {
@@ -817,6 +864,16 @@ function setFilter(review) {
 $('filter-all').addEventListener('click', () => setFilter(false));
 $('filter-review').addEventListener('click', () => setFilter(true));
 $('show-empty').addEventListener('change', () => renderDetail());
+
+// The last edit must be in the file, also one still being typed.
+async function saveWork() {
+  const typing = document.activeElement;
+  if (typing && typing.dataset.key) typing.blur();
+  await saves;
+  $('save-link').click();
+  $('save-status').textContent = 'Your work was sent to the browser\'s downloads.';
+}
+$('btn-save-work').addEventListener('click', saveWork);
 $('k1-search').addEventListener('input', () => renderList());
 $('k1-sort').addEventListener('change', () => { sortList($('k1-sort').value); renderList(); });
 $('btn-shortcuts').addEventListener('click', () => $('shortcuts').showModal());
@@ -835,7 +892,9 @@ document.addEventListener('keydown', e => {
       return setReviewed(!selectedK1().reviewed);
     });
   }
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+  const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase();
+  if (ctrl === 's') return run(saveWork);
+  if (ctrl === 'z') {
     // Text still being typed has its own undo in the browser.
     const typing = document.activeElement;
     const isText = typing && ['INPUT', 'TEXTAREA'].includes(typing.tagName) && !typing.readOnly;
@@ -920,6 +979,7 @@ $('btn-start-over').addEventListener('click', async () => {
   } catch { /* the next upload resets again and reports any problem */ }
   selectedFiles = [];
   filesRead = null;
+  openedWork = false;
   exportChoice = freshChoice();
   fileNames = {};
   k1s = [];
