@@ -13,7 +13,7 @@
 
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 block_cipher = None
 
@@ -25,17 +25,23 @@ block_cipher = None
 datas = []
 datas += collect_data_files("pdfminer")
 datas += collect_data_files("pdfplumber")
+# The page pictures: pypdfium2 reads its version files at import, and the PDFium
+# library itself sits in pypdfium2_raw.
+datas += collect_data_files("pypdfium2")
+datas += collect_data_files("pypdfium2_raw")
 datas += [("templates", "templates"), ("static", "static")]
 
 hiddenimports = []
 hiddenimports += collect_submodules("pdfminer")
 hiddenimports += collect_submodules("pdfplumber")
+hiddenimports += collect_submodules("pypdfium2")
+hiddenimports += ["pypdfium2_raw", "PIL.Image", "PIL.PngImagePlugin", "PIL.JpegImagePlugin"]
 hiddenimports += ["openpyxl", "openpyxl.cell._writer"]
 
 a = Analysis(
     ["app.py"],
     pathex=[],
-    binaries=[],
+    binaries=collect_dynamic_libs("pypdfium2_raw"),
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

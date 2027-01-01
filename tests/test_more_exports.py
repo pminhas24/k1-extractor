@@ -60,6 +60,12 @@ def test_totals_leave_out_what_is_not_a_clear_amount():
     assert not any(item.startswith("Item J") for item in got["All partnerships"])
 
 
+def test_partnerships_with_a_masked_ein_are_not_mixed_up():
+    batch = [k1(1, "A LP", "**-***4321", box_1=hv("1")), k1(2, "B LP", "**-***4321", box_1=hv("2"))]
+    got = totals(reopen(batch)["Totals"])
+    assert got["A LP"]["Box 1"][0] == 1 and got["B LP"]["Box 1"][0] == 2
+
+
 def test_totals_say_what_makes_them_doubtful():
     batch = [k1(1), k1(2, year="2024"), _k1(3, errors=["x"], fields={})]
     batch[0].warnings = ["duplicate: twice"]
@@ -166,10 +172,15 @@ def test_last_ending_capital_is_this_beginning(last, now, note):
     assert (note in found["notes"][0] if note else found["notes"] == [])
 
 
-@pytest.mark.parametrize("year, text", [("2025", "not for one year"), ("2022", "not for one year"), ("unknown", "missing")])
+@pytest.mark.parametrize("year, text", [("2025", "Both are for 2025"), ("2022", "not for one year"), ("unknown", "missing")])
 def test_years_that_are_not_a_year_apart_are_named(year, text):
     found, _ = pair(d(), d(year=year))
     assert text in found["notes"][0]
+
+
+def test_the_same_percentage_is_no_change():
+    _, rows = pair(d(item_j_profit_ending="33.333333"), d(year="2024", item_j_profit_ending="33.333333"))
+    assert rows["Item J"][2:] == ("0", "")
 
 
 def test_never_matched_by_name_alone():
@@ -237,6 +248,9 @@ def test_the_compare_screen(client, compared):  # noqa: F811
     assert out["screen"] == "compare" and out["step"] == ["step-review"]
     assert "1 K-1 matched, 3 only this year" in summary and "<img" not in html and "=1+1" in html
     assert run_app(rows, [["click", "btn-to-compare"], ["click", "btn-compare-back"]])["screen"] == "review"
+    gone = run_app(rows, [["click", "btn-to-compare"], ["click", "btn-compare-back"], ["click", "btn-to-export"],
+                          ["click", "btn-start-over"]], comparison=got)
+    assert gone["compare"][1] == "" and gone["listHtml"] == ""      # no client data left in the page
     refused = run_app(rows, [["openLastYear", "x.k1work"]], failing={"/compare": 400})
     assert "damaged" in refused["compare"][2]
 

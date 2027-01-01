@@ -65,9 +65,7 @@ def _row(key: str, code: str, last: tuple, now: tuple):
     elif after and not before:
         note = NEW
     elif None not in numbers:
-        change = _money(numbers[1] - numbers[0])
-        if change in ("0", "0.00", "0.0"):
-            change = "0"
+        change = _money(numbers[1] - numbers[0]) if numbers[0] != numbers[1] else "0"
     elif plain_name(before) != plain_name(after):
         note = CHANGED
     return {"key": key, "item": f"{form_item(key)} {code}".strip(), "name": field_name(key),
@@ -82,6 +80,8 @@ def _year(k1: dict) -> str:
 def _year_note(now: str, last: str) -> str:
     if not now or not last:
         return "The tax year is missing on one of the two K-1s, so check that they really are a year apart."
+    if now == last:
+        return f"Both are for {now}, so one of them is not last year's K-1."
     if int(now) - int(last) != 1:
         return f"These are for {last} and {now}, not for one year and the next."
     return ""

@@ -251,6 +251,10 @@ kbd { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 4px
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 5fr); gap: 16px;
   padding: 7px 10px; border-bottom: 1px solid var(--line);
 }
+@container (max-width: 700px) {      /* beside the PDF: a warning goes under its value */
+  .field { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; }
+  .field-notes { grid-column: 1 / -1; }
+}
 .field.flagged { background: var(--amber-tint); box-shadow: inset 3px 0 0 var(--amber-line); }
 .field-label { display: flex; gap: 10px; padding-top: 5px; }
 .item { flex: 0 0 60px; color: var(--muted); white-space: nowrap; }
@@ -319,7 +323,9 @@ textarea.value[readonly] { border-color: transparent; background: none; }
 .pair .noted td:last-child { color: var(--amber); font-weight: 600; }
 .unmatched li { margin-top: 6px; }
 .nothing { margin-top: 8px; color: var(--muted); }
+#screen-compare { max-width: 1160px; margin: 0 auto; padding: 16px 24px 40px; }
 #compare-summary { margin: 12px 0; }
 .other-formats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0; }
 .other-formats p { flex: 1 1 260px; font-size: 13px; color: var(--muted); }
 .k1-form { margin-left: 8px; font-size: 12px; color: var(--muted); }
+a.btn:not(.btn-primary) { color: var(--ink); text-decoration: none; }

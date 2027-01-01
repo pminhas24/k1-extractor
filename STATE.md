@@ -6,24 +6,23 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 
 ## Current status
 
-- **Active item:** DONE — GOAL.md (a)-(e) plus the post-(e) zero-value bugfix are all
-  verifier-PASSED and committed. Nothing left to do.
-- **Item progress:** a: ✅ verifier PASS 2026-07-17 | b: ✅ verifier PASS 2026-07-17 | c: ✅ verifier PASS 2026-07-17 | d: ✅ verifier PASS 2026-07-17 | e: ✅ verifier PASS 2026-07-20 | zero-value bugfix: ✅ verifier PASS 2026-07-20
-- **Last full `pytest` result:** 737/737 passing (2026-12-22). Run it from a folder
+- **Released:** v1.0 (2026-12-25), tag `v1.0` at e4599c5. The older goal items (a)-(e) are all done and verifier-PASSED.
+- **Active work:** version 1.1 on branch `feat/v1.1` (from main f75e9f4), plan pasted by Parneet: one run, two
+  passes. Not pushed. Parneet pushes, merges, tags and releases.
+- **Pass 1 (build):** all 8 features committed. Feature 8 is reduced: the blank Forms 1120-S and 1041 K-1 are
+  missing from `tests/pdfs/`, so those forms are only named, never read.
+- **Pass 2 (fix everything):** list below done; independent verifier not run yet.
+- **Full `pytest` suite:** 1504 tests (2026-12-31), 1296 before v1.1. Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
-- **Last verifier verdict:** PASS on `feat/ui-and-excel-redesign`, 2026-12-22, at `fffae17`
-  (three earlier rounds failed on ID-number removal and were corrected).
-- **Awaiting (2026-12-22):** `feat/ui-and-excel-redesign`, screens and Excel export, not pushed.
-- **Next action:** the user pushes the branch and opens the PR. If new bugs or GOAL.md items surface, resume the same
-  RED→fix→green→verify→commit protocol from here.
-- **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
-  question is Item G, answered with checkboxes. `partner_type` now reads it with
-  `field_extractor.read_item_g` from checkbox evidence collected by
-  `extractor/checkboxes.py` (widgets, drawn boxes, X/check glyphs). Neither, both or
-  unreadable boxes give an empty value with confidence "low" plus a `partner_type:`
-  warning, never a guess. The old "H General partner or LLC" text label is kept as
-  `legacy_labels` for the older free-text layout. Item I1 is the separate
-  `entity_type` field.
+
+## Pass 2 list (version 1.1)
+
+- [x] Every screen in a real browser (synthetic K-1s).
+- [x] Batch of 100 K-1s: read in 33.8 s, 205 MB peak, page pictures 9 MB.
+- [x] Attack: wrong values, ID leaks, data on disk, tampered files, mixing up K-1s, features together
+  (`tests/test_features_together.py`, shifted prints in `tests/test_more_items.py`).
+- [x] Exe: bundles pypdfium2 and Pillow; the local build passed the smoke test, which now draws a page.
+- [x] Docs, version 1.1.0, release notes.
 
 ## Facts learned
 
@@ -201,6 +200,21 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   warning. OCR text on a scan is told by invisible or painted-over text, not by the picture alone.
 - 2026-12-24: v1.0 work is on `build` in four groups, each with verifier PASS: client files (2a7e1d4),
   attachment pages (8aa9a7c), no silent blanks (1867b95), scans and release prep (6e2620c). 1296 tests.
+
+- **Partner type (updated 2026-12-21):** on the 2025 form the general/limited partner
+  question is Item G, answered with checkboxes. `partner_type` now reads it with
+  `field_extractor.read_item_g` from checkbox evidence collected by
+  `extractor/checkboxes.py` (widgets, drawn boxes, X/check glyphs). Neither, both or
+  unreadable boxes give an empty value with confidence "low" plus a `partner_type:`
+  warning, never a guess. The old "H General partner or LLC" text label is kept as
+  `legacy_labels` for the older free-text layout. Item I1 is the separate
+  `entity_type` field.
+- 2026-12-31 (v1.1): Items J, M, N, the Final/Amended boxes and the tax year have their own readers in
+  `extractor/other_items.py` (`reader` in `field_map.py`). A new field also changes the saved-work file: see `saved_work.FORMAT`.
+- 2026-12-31 (v1.1): `checks.py` works out its warnings at `/preview` and export, they are never stored.
+  `compare.py` matches by full ID numbers only.
+- 2026-12-31 (v1.1): known and accepted: a number printed over the form's own label text in Item J, or beside the
+  Item M question, can go unnamed; a liability amount on the rule between two rows goes to the nearer row.
 
 ## Lessons
 

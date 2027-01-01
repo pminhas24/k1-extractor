@@ -3,7 +3,7 @@
 Starts dist/K1Extractor.exe, uploads one synthetic fixture PDF through the
 app's own local HTTP API on 127.0.0.1, waits for extraction, and checks a
 known value. This proves the bundle starts, serves its templates, and that
-pdfplumber/pdfminer data survived packaging. Only localhost is contacted.
+pdfplumber/pdfminer data survived packaging, and that it can draw a page. Only localhost is contacted.
 
 Usage: python .github/scripts/smoke_test_exe.py dist/K1Extractor.exe tests/pdfs/drake.pdf
 """
@@ -101,9 +101,15 @@ def main(exe, fixture):
         box_1 = rows[0]["fields"]["box_1"]["value"]
         assert box_1 == EXPECTED_BOX_1, f"box_1 = {box_1!r}"
 
+        # The page beside the values: PDFium and Pillow must be in the bundle.
+        (page,) = rows[0]["pages"]
+        assert page["problem"] == "", page["problem"]
+        status, picture = _get(opener, f"{base}/page/{rows[0]['file_id']}/{page['number']}")
+        assert status == 200 and picture.startswith((b"\x89PNG", b"\xff\xd8")), "the page was not drawn"
+
         status, xlsx = _get(opener, base + "/export", timeout=30)
         assert status == 200 and xlsx[:2] == b"PK", "export is not an xlsx file"
-        print(f"smoke test passed: {base}, box_1={box_1}, export {len(xlsx)} bytes")
+        print(f"smoke test passed: {base}, box_1={box_1}, page {len(picture)} bytes, export {len(xlsx)} bytes")
     finally:
         # A onefile exe runs as a bootloader plus a child process: stop both.
         if os.name == "nt":

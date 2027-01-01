@@ -212,6 +212,7 @@ async function openSavedWork(file) {
   selectedFiles = [];
   filesRead = [];
   openedWork = true;
+  showPdfPane(false);      // there is no PDF to show
   drawnId = null;
   renderFileList();
   openReview();
@@ -238,6 +239,7 @@ async function readPdfs() {
   try {
     await request('/reset', { method: 'POST' });
     filesRead = null;
+    if (openedWork) showPdfPane(true);
     openedWork = false;
     k1s = [];
     const formData = new FormData();
@@ -331,7 +333,7 @@ function openReview() {
   showMessage('opened-note', openedWork
     ? 'This is saved work. The PDFs are not in the file, so they can\'t be shown here. Keep them open beside the app.' : '');
   showMessage('review-alert', failed.length
-    ? `${plural(failed.length, 'K-1')} could not be read: ${[...new Set(failed.map(fileName))].join(', ')}` : '');
+    ? `${plural(failed.length, 'K-1')} ${failed.length === 1 ? 'was' : 'were'} not read: ${[...new Set(failed.map(fileName))].join(', ')}` : '');
   showScreen('review');
 }
 
@@ -422,10 +424,12 @@ function setZoom(next) { zoom = next; renderPage(); }
 $('zoom-in').addEventListener('click', () => setZoom(ZOOMS[Math.min(ZOOMS.indexOf(zoom) + 1, ZOOMS.length - 1)]));
 $('zoom-out').addEventListener('click', () => setZoom(ZOOMS[Math.max(ZOOMS.indexOf(zoom) - 1, 0)]));
 $('zoom-fit').addEventListener('click', () => setZoom(ZOOMS[0]));
-$('show-pdf').addEventListener('change', () => {
-  $('page-pane').hidden = !$('show-pdf').checked;
-  $('review-panes').classList.toggle('without-pdf', !$('show-pdf').checked);
-});
+function showPdfPane(on) {
+  $('show-pdf').checked = on;
+  $('page-pane').hidden = !on;
+  $('review-panes').classList.toggle('without-pdf', !on);
+}
+$('show-pdf').addEventListener('change', () => showPdfPane($('show-pdf').checked));
 
 // ── Going from warning to warning ──
 const warningKey = n => `${n.field}|${n.group}|${n.message}`;
@@ -1054,13 +1058,17 @@ $('btn-start-over').addEventListener('click', async () => {
   } catch { /* the next upload resets again and reports any problem */ }
   selectedFiles = [];
   filesRead = null;
+  if (openedWork) showPdfPane(true);
   openedWork = false;
   exportChoice = freshChoice();
   fileNames = {};
   k1s = [];
   selectedId = null;
   drawnId = null;
-  $('page-view').innerHTML = '';
+  for (const id of ['page-view', 'k1-detail', 'k1-list']) $(id).innerHTML = '';
+  $('k1-search').value = '';
+  comparison = null;
+  renderCompare();
   place = null;
   showMessage('upload-error', '');
   showMessage('upload-note', '');

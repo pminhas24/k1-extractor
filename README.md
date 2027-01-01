@@ -3,14 +3,16 @@
 K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and turns them into Excel: all K-1s side by side on one sheet, a tab for each K-1, or a separate file for each PDF. It runs entirely on your own computer as a small local web app. It works **offline** and no data ever leaves the machine.
 
 - Batch upload of PDFs, including PDFs that hold several partners' K-1s
-- Review and correct one K-1 at a time in the browser, with each warning beside its field
+- Review and correct one K-1 at a time in the browser, with each warning beside its field and the PDF page next to it
+- Save your work to a file, open it again, and compare with last year's
+- Totals, CSV and printed review sheets besides Excel
 - Anything uncertain is left blank with a warning, never guessed
 - A scan without readable text is never guessed at: the app asks you to enter it by hand
 - Choose which fields show in Excel, and leave SSNs and EINs out of the file completely if you want
 
 ## Quick start (Windows): K1Extractor.exe
 
-No Python needed. Download **K1Extractor-windows** from the latest successful **CI** run on `main` (GitHub → Actions → CI → Artifacts), unzip it, and double-click `K1Extractor.exe`. A console window opens and your browser opens to the app. Close the console window to stop it.
+No Python needed. Download `K1Extractor.exe` from the latest version on the [Releases page](../../releases) and double-click it. A console window opens and your browser opens to the app. Close the console window to stop it.
 
 Full walkthrough, including the "Windows protected your PC" prompt: [docs/v1/USER_GUIDE.md](docs/v1/USER_GUIDE.md).
 

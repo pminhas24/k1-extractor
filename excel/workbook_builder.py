@@ -20,6 +20,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.pagebreak import Break
 
+from checks import full_id, plain_name
 from extractor.field_map import FIELD_MAP
 from extractor.models import FieldValue
 from form_labels import GROUPS, PERCENT_FIELDS, TEXT_FIELDS, field_name, form_item, problem_text, review_notes
@@ -621,7 +622,8 @@ def _write_totals(sheet: _Sheet, results: list, choice: Choice):
     groups = defaultdict(list)
     for k in k1s:
         ein, name = (_value(k.result, key).value for key in ("partnership_ein", "partnership_name"))
-        groups[re.sub(r"\D", "", ein) or " ".join(name.casefold().split())].append(k)
+        # A masked or incomplete EIN can be the same for two partnerships.
+        groups[full_id(ein) or (ein, plain_name(name))].append(k)
     blocks = [("All partnerships", "", k1s)]
     for group in groups.values() if len(groups) > 1 else []:
         ein = _value(group[0].result, "partnership_ein").value

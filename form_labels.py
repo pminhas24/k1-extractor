@@ -14,8 +14,8 @@ _ITEMS = {
     "partner_name": ("Item F", "Partner's name"),
     "partner_type": ("Item G", "General or limited partner"),
     "entity_type": ("Item I1", "Type of entity"),
-    "final_k1": ("Top of form", "Final K-1"),
-    "amended_k1": ("Top of form", "Amended K-1"),
+    "final_k1": ("", "Final K-1"),
+    "amended_k1": ("", "Amended K-1"),
 }
 
 _DEDUCTIONS_AND_OTHER = tuple(f"box_{n}" for n in range(12, 22))
@@ -39,7 +39,7 @@ _KNOWN = frozenset(FIELD_MAP) | {"tax_year"}
 
 
 def form_item(key: str) -> str:
-    """Where the field is on the form: "Box 14", "Item G", or "" for the tax year."""
+    """Where the field is on the form: "Box 14", "Item G", or "" for what is at the top of the form."""
     if key in _ITEMS:
         return _ITEMS[key][0]
     if key.startswith("box_"):

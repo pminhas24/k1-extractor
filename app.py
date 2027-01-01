@@ -280,7 +280,7 @@ def extract():
                     "source_file": upload_info["path"],
                     "partner_name": "", "partner_ein": "",
                     "partnership_name": "", "partnership_ein": "",
-                    "tax_year": "unknown", "vendor": "unknown",
+                    "tax_year": "unknown", "vendor": "unknown", "form": "",
                     "fields": {}, "warnings": [],
                     "errors": [str(exc)],
                 }}

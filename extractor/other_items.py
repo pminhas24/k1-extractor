@@ -125,7 +125,8 @@ def read_item_m(words: list, checkboxes: dict | None) -> tuple:
 
 _PERCENT_RE = re.compile(r"^(?:\d{1,3}(?:\.\d*)?|\.\d+)%?$")
 _ITEM_J_HEIGHT = 75.0    # the last row of Item J is at most this far below its heading
-_ITEM_J_ROW = 5.0        # a percentage is at most this far above or below its row's label
+_ITEM_J_NEAR = 12.0      # a number this close above or below the table is named, not dropped
+_ITEM_J_ROW = 4.0        # a percentage is at most this far above or below its row's label
 
 
 def read_item_j(words: list, label_bboxes: dict) -> tuple:
@@ -155,7 +156,11 @@ def read_item_j(words: list, label_bboxes: dict) -> tuple:
     cells = {}
     for w in area:
         text = w["text"].strip()
-        if id(w) in structure or text in ("%", ".") or not top <= _mid(w) <= bottom or w["x0"] < heading["x0"] - 30:
+        if id(w) in structure or text in ("%", ".") or w["x0"] < heading["x0"] - 30:
+            continue
+        in_table = top <= _mid(w) <= bottom
+        if not in_table and not (top - _ITEM_J_NEAR <= _mid(w) <= bottom + _ITEM_J_NEAR
+                                 and any(c.isdigit() for c in text)):
             continue
         distance, name = min((abs(_mid(w) - _mid(label)), n) for n, label in rows.items())
         columns = ["beginning", "ending"]
@@ -163,7 +168,7 @@ def read_item_j(words: list, label_bboxes: dict) -> tuple:
             split = (heads["beginning"]["x1"] + heads["ending"]["x0"]) / 2
             on_the_line = "form_rect" not in w and w["x0"] < split < w["x1"]
             columns = columns if on_the_line else [columns[_center_x(w) >= split]]
-        clear = len(columns) == 1 and distance <= _ITEM_J_ROW
+        clear = in_table and len(columns) == 1 and distance <= _ITEM_J_ROW
         for column in columns:
             cells.setdefault(f"item_j_{name}_{column}", []).append((w, clear))
         claimed.add(id(w))

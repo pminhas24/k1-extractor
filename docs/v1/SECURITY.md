@@ -8,6 +8,7 @@ Every source file was scanned for hardcoded credentials, API keys, tokens, passw
 |---|---|
 | `app.py` | **Clean.** Secret key reads from environment variable first: `os.environ.get("FLASK_SECRET", os.urandom(24))`. Falls back to a fresh random 24 bytes per process start. No hardcoded secret. |
 | `client_files.py` | **Clean.** Temp folder handling only. |
+| `page_images.py`, `saved_work.py`, `checks.py`, `compare.py` | **Clean.** Page pictures in memory, the saved-work file, warnings and the comparison. |
 | `calibrate.py` | **Clean.** No credentials. Reads only from local filesystem. |
 | `requirements.txt` | **Clean.** Dependency list only. |
 | `extractor/models.py` | **Clean.** Data classes only. |
@@ -191,9 +192,34 @@ The last row is the one that counts when the console window is closed, the compu
 - If another program holds a PDF open, the app tries for 2 seconds, then again at each upload and at the next start.
 - Deleting is not secure erasing: recovery software may still find deleted files. Use full-disk encryption (BitLocker or FileVault) on a computer that holds client files.
 - Versions before 1.0 left PDFs in folders named like `tmpab12cd34`. Many programs use such names, so the app can't tell which are its own and leaves them alone. If you used an earlier version with real files, clear the temp folder once by hand (Windows: Settings → System → Storage → Temporary files).
-- Values and corrections are held in memory only and are gone when the app closes.
+- Values and corrections are held in memory only and are gone when the app closes, unless you save your work.
 
 Covered by `tests/test_client_files.py`.
+
+### Page pictures
+
+The page beside the values is a picture drawn from the PDF just before the PDF is deleted (`page_images.py`).
+
+- Pictures are kept **in memory only**. None is written to disk, and the browser is told not to store them (`Cache-Control: no-store`).
+- They are dropped at **Start over**, when new files are read, when saved work is opened, and when the app closes.
+- All pictures together take at most 200 MB. Above 150 MB, no more attachment pages are kept, so the forms themselves have room. A page that isn't kept is named as such.
+- A page is served only for the K-1 it belongs to. One partner's K-1 can't open another partner's page from the same PDF.
+
+Windows may still write memory to its page file. Disk encryption covers that too.
+
+### The saved-work file
+
+**"Save my work"** downloads one `.k1work` file (JSON text, `saved_work.py`).
+
+- **It holds client data, with full SSNs and EINs, and is not encrypted.** The app says so beside the button. Protect it like the K-1s themselves.
+- It has values, corrections, warnings, reviewed marks and the PDFs' names. It has no PDFs, page pictures or paths of your computer.
+- The browser saves it to its download folder. The app keeps no copy and never deletes yours.
+
+**An opened file is not trusted.** The app checks its size (at most 50 MB), format version, structure, every type, every field name and the length of every text before it takes anything over. Anything unexpected refuses the whole file, and the K-1s that were open stay as they are. IDs in the app are made new, and nothing in the file is used as a path. The text is shown as text, never as HTML, and never becomes a formula in Excel or CSV. The file is read from memory, without a temporary copy. Last year's file in **Compare** goes through the same check.
+
+The check is about safety, not truth: someone who edits the file with care can change a value in it. There is no signature.
+
+Covered by `tests/test_page_view.py`, `tests/test_saved_work.py` and `tests/test_features_together.py`.
 
 ---
 

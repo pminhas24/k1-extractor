@@ -26,7 +26,7 @@ Follow **Section 6: Using the Tool — Step by Step** below. It is the same for 
 
 ### Step 4: When you're done
 
-Close the black console window. That stops the tool. The temporary copies of your PDFs are already deleted by then; if the tool was stopped while still reading, it deletes the rest the next time it starts. Any results you haven't exported are discarded, so download your Excel file first.
+Close the black console window. That stops the tool. The temporary copies of your PDFs are already deleted by then; if the tool was stopped while still reading, it deletes the rest the next time it starts. Anything you haven't saved or exported is discarded, so click **Save my work** or download your Excel file first.
 
 ⚠️ **Important:** Keep the black window open while you work. Closing it stops the tool even if the browser tab is still open.
 
@@ -36,17 +36,17 @@ Close the black console window. That stops the tool. The temporary copies of you
 
 ## What This Tool Does
 
-K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and pulls out the partnership and partner details, Boxes 1 to 20, the partner's liabilities and the capital account. It does this for as many K-1s as you give it at once, and one PDF can hold several partners' K-1s.
+K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and pulls out the partnership and partner details, Boxes 1 to 21, the partner's shares (Item J), the liabilities, the capital account and Items M and N. It does this for as many K-1s as you give it at once, and one PDF can hold several partners' K-1s.
 
-You check the values on screen, correct what needs it, and download an Excel file with your K-1s side by side.
+You check the values on screen, correct what needs it, and download an Excel file with your K-1s side by side. You can also save your work, open it again, and compare with last year.
 
 **What it does not do:**
 
 - It does not replace your review. Check every value against the PDF. "No warnings" means the tool noticed nothing, not that the K-1 is right.
-- It does not read pictures of K-1s (scans and photos), statements or attachments, Box 21, or Items J, M and N.
-- It does not export to ProConnect or Lacerte, or to any other tax software. It only recognizes those names when they are printed on a K-1. The output is Excel.
+- It does not read pictures of K-1s (scans and photos), statements or attachments, or K-1s of other forms (1120-S, 1041).
+- It does not export to ProConnect or Lacerte, or to any other tax software. It only recognizes those names when they are printed on a K-1. The output is Excel, CSV and paper.
 
-The full list of limits is in [RELEASE_NOTES_v1.0.md](../RELEASE_NOTES_v1.0.md). The version you have is shown at the top right of the app.
+The full list of limits is in [RELEASE_NOTES_v1.1.md](../RELEASE_NOTES_v1.1.md). The version you have is shown at the top right of the app.
 
 ⚠️ **The first time you use it on real K-1s:** start with a few you have already entered by hand, and compare every box.
 
@@ -251,6 +251,8 @@ Your files never leave this computer. The tool works on a temporary copy of each
 
 The files appear in a list with their size. Click **Remove** to take one out. Choosing the same file twice lists it once. Two different files that happen to share a name are both kept.
 
+**To go on with work you saved earlier,** click **"Open saved work"** and choose the `.k1work` file. It takes the place of the K-1s that are open, and the tool asks first if you made corrections.
+
 Click **"Read PDFs"** when the list is complete. A progress bar shows how far along it is, usually 1–3 seconds per PDF, and Review opens by itself at the end.
 
 **If a PDF can't be read,** a message says so. The most common causes are:
@@ -263,11 +265,15 @@ Click **"Read PDFs"** when the list is complete. A progress bar shows how far al
 
 Please check the values against the PDF before using them. The note at the top of the screen says this for every tax year.
 
-**On the left** is the list of K-1s, with the partner, the partnership and a status: **Needs review**, **No warnings** or **Could not be read**. Click one to open it. **"Needs review"** above the list shows only the K-1s with something to check.
+**On the left** is the list of K-1s, with the partner, the partnership and a status (**Needs review**, **No warnings**, **Reviewed**, **Could not be read** or **Not supported**) and its form. Click one to open it. You can search by partner or partnership, and sort by name or by number of warnings. **"Needs review"** above the list shows only the K-1s with something to check.
 
-**On the right** is the K-1 you opened, in sections: Partnership, Partner, Income, Deductions and other, Capital account, and Liabilities. A wide window shows them in two columns. You see the boxes that are filled in or flagged. Turn on **"Show empty boxes"** to see all of them.
+**On the right** is the PDF page. Click a value and the place it was read is marked on the page. If the tool doesn't know the exact place, it marks nothing. Use **+** and **−** to zoom, and **<** and **>** to open the attachment pages. Turn off **"Show the PDF"** to get more room.
+
+**In the middle** is the K-1 you opened, in sections: Partnership, Partner, Income, Deductions and other, Share of profit, loss and capital, Capital account, Liabilities, and Built-in gain or loss. You see the boxes that are filled in or flagged. Turn on **"Show empty boxes"** to see all of them.
 
 **Warnings** are shown in amber beside the field they are about. Click the number of warnings (for example **"2 warnings"**) to jump to the first one, then use **Next** and **Previous**. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or they can't be read, the field is left empty with a warning. The tool never guesses.
+
+**Checks:** the tool also warns when Boxes 4a and 4b don't add up to 4c, when Box 6b is more than 6a, when a final K-1 still has capital at the end, when the same K-1 is there twice, when one ID number comes with two names, and when tax years are mixed. These never change a value. A warning goes away when the values no longer disagree.
 
 **Attachments:** the tool reads the K-1 form itself, not the statements that come with it. A warning at the top of the K-1 names those pages, for example "Pages 2 and 3 were treated as attachments". If a box says "STMT", its amount is on one of them: look it up and enter it by hand. If a page might be another K-1 but the tool can't tell, it says that too.
 
@@ -277,13 +283,43 @@ Please check the values against the PDF before using them. The note at the top o
 
 **Correcting a value:** click the value, type the right one, and press Enter or click somewhere else. It is saved and marked "Corrected by hand", and that field's warning goes away. Press Esc to put the old value back. Clicking into a value and away again without changing it saves nothing, so its warning stays.
 
+Under a corrected value you see what was read from the PDF. **"Undo last correction"** takes back the last change of the K-1 that is open, and then the one before it.
+
+**Tax year:** type four digits to correct it.
+
+**Marking as reviewed:** click **"Mark as reviewed"** when you are done with a K-1. The top of the screen counts them, for example "12 of 40 reviewed". If you change a value later, the mark is cleared.
+
+**Keyboard:**
+
+| Keys | What they do |
+|---|---|
+| Alt + ↓ or ↑ | Next or previous K-1 |
+| Alt + W | Next warning |
+| Alt + R | Mark as reviewed |
+| Enter, Esc | Save the value you typed, or leave it as it was |
+| Ctrl + Z | Undo the last correction |
+| Ctrl + S | Save my work |
+
 **Letter codes:** boxes such as Box 14 and Box 20 have one line for each code. If the PDF prints an amount without its letter, click **"Add a code"** and enter both.
 
 **Capital account:** when you change one of its amounts, the total is checked again. The warning goes away when the numbers add up, shows the new totals when they still don't, and appears if your change makes a correct total wrong.
 
 **Going back:** **Back** returns to Upload and keeps your files and corrections. If you don't change the files, going forward again brings you straight back. If you do change them, they have to be read again, and the tool asks before clearing any corrections.
 
-⚠️ **Important:** Corrections are kept only while the tool is open in this browser page. Download your Excel file before you close it.
+**Saving your work:** **"Save my work"** downloads one file with the values, corrections, warnings and reviewed marks. Open it later from the Upload screen. The PDFs are not in it, so keep them: the tool can't show the pages of saved work.
+
+⚠️ **Important:** The saved file holds client data and is **not encrypted**. Keep it where you keep the K-1s themselves.
+
+⚠️ **Important:** Nothing is saved by itself. Save your work or download your Excel file before you close the tool.
+
+---
+
+### Comparing with last year
+
+1. Last year, or now with last year's PDFs: read them, check them and click **"Save my work"**.
+2. Read this year's PDFs, click **"Compare with last year"** on the Review screen, and open that file.
+
+K-1s are matched by the partnership's EIN and the partner's SSN or TIN, never by name alone. K-1s without a match are listed with the reason. For the others you see last year, this year and the change. The tool points out boxes that were filled last year and are empty now, and a beginning capital account that isn't last year's ending one. While a comparison is open, the Excel file has a **Compare** tab.
 
 ---
 
@@ -311,6 +347,13 @@ The number of visible and hidden fields is shown beside the download button. You
 
 The file goes to your browser's download location, usually your **Downloads** folder.
 
+**Other ways out:**
+
+- **Download CSV** gives a plain table with one row for each K-1. It is not an import file for a tax program.
+- **Print review sheets** opens a page with one sheet for each K-1: values, corrections and what is still to check.
+
+Both hold only the fields that show, and leave out the same ID numbers as the Excel file.
+
 **"Start over with new files"** clears the K-1s, your corrections and your export choices.
 
 ---
@@ -330,6 +373,8 @@ The file goes to your browser's download location, usually your **Downloads** fo
 | **Corrected by hand** | You typed it on the Review screen. |
 
 In the one-sheet layout, the status is for the whole K-1. A single value to check is amber, and a corrected one is bold green.
+
+**The Totals sheet** is there when you have more than one K-1. It adds up each box for all K-1s and for each partnership. Only amounts that were read clearly or typed by hand are added. The last columns say how many K-1s were left out because the box was blank or unclear. In the zip with a file for each PDF, the totals are in `Summary.xlsx`.
 
 **The Warnings sheet** is your checklist. Each row has the file, the partner, the field and what to check. It always lists every warning. A PDF that could not be read is listed here too.
 
@@ -376,6 +421,16 @@ The PDF is a picture of a K-1, not text. To check, open it and try to select som
 
 **"No page in this PDF looks like the first page of Schedule K-1 (Form 1065)"**
 The PDF may be another form, only the attachments, or a K-1 with an unusual layout. Nothing was read, so that no wrong value ends up in your file. If it is a K-1, enter it by hand.
+
+---
+
+**"This is a Schedule K-1 for Form 1120-S"** (or 1041)
+The tool reads only Form 1065 K-1s. Nothing was read from it, so enter it by hand in your tax software.
+
+---
+
+**"This saved-work file is damaged or was changed outside the app"**
+The tool checks a saved file completely before it opens it, and opens nothing if something is wrong. Use another copy of the file.
 
 ---
 

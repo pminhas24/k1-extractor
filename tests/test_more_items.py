@@ -146,3 +146,25 @@ def test_the_new_items_are_in_the_export(tmp_path):
     assert [find(ws, "Item K1", nth=i).value for i in range(6)] == [1100, 1900, 2100, 2900, 7, 3900]
     assert [find(ws, "Item N", nth=i).value for i in range(2)] == [-1500, 20]
     assert find(ws, "Box 21").value == 77 and find(ws, "Item M").value == "Yes"
+
+
+# ------------------------------------------------------- printed out of place
+
+@pytest.mark.parametrize("dx, dy", [(0, d) for d in range(-5, 6)] + [(-25, 0), (-60, 2), (4, -2), (8, 0)])
+def test_a_shifted_print_is_read_right_or_named(tmp_path, dx, dy):
+    """Software often prints a few points off. Values may be blank then, never wrong or dropped."""
+    values = {k: str(111 + 7 * i) if not k.startswith("item_j") else f"{11 + 7 * i}.5" for i, k in enumerate(NEW) if k != "box_21"}
+    text = []
+    for key, value in values.items():
+        _, x1, top, bottom = gen.FORM_2025_LEFT_BOXES[key]
+        text.append((x1 - 2 - gen._helv_width(value, 8) + dx, gen.FORM_H - gen._baseline_for(top, bottom, 8) - dy, 8, value))
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    for key, value in values.items():
+        assert _value(result, key) in ("", value), (key, _value(result, key))
+        assert _value(result, key) or any(value in w for w in result.warnings), key
+
+
+def test_a_percentage_above_or_below_the_table_is_named(tmp_path):
+    for y in (442, 486):
+        result = extract_k1(_form_pdf(tmp_path, {"text": [(150, 792 - y, 7, "44.4")]}))
+        assert any("44.4" in w for w in result.warnings), y

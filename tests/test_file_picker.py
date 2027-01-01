@@ -87,7 +87,7 @@ def test_one_unreadable_file_does_not_stop_the_others():
     out = run_app(files=["scan.pdf", "good.pdf"], preview=[
         k1("f1", partner_name="", partnership_name="", problems=["No K-1 was found in this PDF."]), k1("f2")])
     assert out["screen"] == "review"
-    assert out["messages"]["review-alert"] == "1 K-1 could not be read: scan.pdf"
+    assert out["messages"]["review-alert"] == "1 K-1 was not read: scan.pdf"
     assert "Could not be read" in out["list"][0]["text"]
     assert "No K-1 was found in this PDF." in out["detailText"]
 

@@ -10,7 +10,8 @@ K-1 Extractor is a local-only Flask web app that:
 1. Accepts batch uploads of K-1 PDFs through a browser UI
 2. Extracts every IRS-defined field from each PDF using a 4-pass hybrid extraction engine
 3. Lets the accountant review one K-1 at a time, with each warning beside its field, and correct values
-4. Exports to Excel in one of three layouts, with a choice of visible fields and a warnings list
+4. Shows the PDF page beside the values, saves work to a file, and compares with last year's
+5. Exports to Excel in one of three layouts, with a choice of visible fields, totals and a warnings list, and to CSV and printed review sheets
 
 Everything runs on `127.0.0.1` (port 5000, or the next free port if 5000 is busy). No data leaves the machine. It ships two ways:
 
@@ -26,6 +27,10 @@ k1-extractor/
 ├── app.py                         Flask entry point: routes, session store, free-port pick, browser auto-open
 ├── form_labels.py                 What people see: form names, sections, plain-English warnings
 ├── client_files.py                Temp folder for uploads: deletes each PDF after reading, leftovers at startup
+├── page_images.py                 Draws the PDF's pages for the Review screen; kept in memory, with a limit
+├── checks.py                      Checks within a K-1 and between K-1s (warnings only)
+├── saved_work.py                  The saved-work file: writes it, and checks all of it before opening
+├── compare.py                     Matches this year's K-1s with last year's and lists the differences
 ├── version.py                     The version shown in the app
 ├── calibrate.py                   CLI utility: scans sample PDFs to generate config/bounds_YYYY.json
 ├── k1_extractor.spec              PyInstaller spec for the Windows exe (build-only; PyInstaller is not in requirements.txt)
@@ -43,6 +48,7 @@ k1-extractor/
 │   ├── fingerprint.py             Pass 1: detects vendor software and tax year from first-page text
 │   ├── page_grouper.py            Pass 2: tells K-1 form pages from attachments, one group per partner
 │   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
+│   ├── other_items.py             Items J, M and N, the Final and Amended boxes, and the tax year
 │   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
 │   ├── identity.py                Item B/E/F areas, SSN/EIN shapes, address detection
 │   ├── form_fields.py             Reads values typed into a fillable PDF's text fields
@@ -55,10 +61,12 @@ k1-extractor/
 │
 ├── static/
 │   ├── css/app.css                One accent color, system fonts, two-column Review on wide screens
-│   └── js/app.js                  Upload, Review and Export: progress, saving edits, warning navigation, export choices
+│   ├── css/print.css, js/print.js The printed review sheets
+│   └── js/app.js                  Upload, Review, Compare and Export
 │
 ├── templates/
-│   └── index.html                 The three steps; shown/hidden by JS
+│   ├── index.html                 The three steps and the Compare screen; shown/hidden by JS
+│   └── print.html                 The printed review sheets
 │
 ├── tests/
 │   ├── conftest.py                make_word() helper + shared word-list fixtures
@@ -93,6 +101,14 @@ k1-extractor/
 │   ├── test_coordinate_validator.py  Bounds loading, within/outside/missing field validation
 │   ├── test_orchestrator.py       extract_k1() with mocked pdfplumber, calibrated and uncalibrated
 │   ├── test_workbook_builder.py   Sheet presence, row counts, cell values, warning log
+│   ├── test_page_view.py          Page pictures, positions, memory limit
+│   ├── test_faster_review.py      Reviewed marks, undo, keyboard, search, sort
+│   ├── test_more_items.py         Items J, M, N, Box 21, checkboxes, liability columns, tax year
+│   ├── test_checks.py             Checks within and between K-1s
+│   ├── test_saved_work.py         Saving, opening, and refusing changed files
+│   ├── test_more_exports.py       Totals, CSV, print sheets, comparison
+│   ├── test_other_forms.py        Forms 1120-S and 1041 are named, not read
+│   ├── test_features_together.py  Features combined; nothing left behind or mixed up
 │   └── test_routes.py             Flask route integration tests (upload, status, edit, export)
 │
 └── docs/
@@ -117,7 +133,7 @@ Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call pr
 **How it works:**
 - All words from the K-1's own form page are joined into a single string (not the first page of the PDF, which can be a cover letter with another date).
 - `detect_vendor()` scans for vendor-specific signature strings: `"Drake Software"` / `"Drake Tax"`, `"UltraTax CS"`, `"ProConnect"`, `"Lacerte"`, `"GoSystem Tax RS"`. First match wins; falls back to `"generic"`.
-- `detect_tax_year()` applies `\b(20\d{2})\b` to find the first 4-digit year on that page. Falls back to `"unknown"`.
+- The tax year comes from `other_items.find_tax_year()`: the year in the form's title or after "calendar year". Any other date on the page is ignored. Two different years, or none, leave it blank with a `tax_year:` warning. It is the field `tax_year` and can be corrected (`result.tax_year` follows it).
 
 **Output:** `vendor` string and `tax_year` string, both stored in `ExtractionResult`.
 
@@ -158,7 +174,7 @@ On the 2025 IRS form each amount is printed in a field box just **below** its la
 
 1. **Column:** only labels whose column holds the word count. A label's column runs from its left edge to the next column start on its right: the left edge of a `box_*` label, or the box number printed just left of one (the "14" before "Self-employment earnings (loss)"). Nothing else starts a column: not other labels, and not stray numbers such as an Item J `20 %`, so the capital account and liabilities keep their full width. `column_right_limits()` computes this.
 2. **Owner:** the label on the same line to the word's left (centres within 4 pt), or else the nearest label above it whose centre is 4–20 pt higher.
-3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Item K1 liabilities work the same way: an ending amount alone is read, but any amount in the Beginning column, alone or with an ending amount, leaves the liability blank with a warning (`beginning_column_words()`). Amount words that fit no label are left unplaced.
+3. **Never guess:** a box that gets one amount takes it; a box that gets two different amounts is left blank with confidence `low` and a warning listing both. Item K1 has a Beginning and an Ending column, each its own field (`liability_*_beginning` and `liability_*`). `beginning_ending_split()` finds where one column ends; an amount across that line belongs to neither, and both are left blank with a warning. Amount words that fit no label are left unplaced.
 
 Label words ("179" in "Section 179 deduction"), box numbers and check marks are never amounts. A bare 1–23 is a box number when that box's own label follows it (`not_amount_numbers()`); inside a box's amount area it is an amount. `5 STMT`, `See Statement 3` or a possible page number can't be told apart, so it is treated as doubtful. If it could be either (`doubtful_small_numbers()`), the box is left blank with a warning, unless a clear amount stands next to it. Since each word has one owner, the old "same amount in adjacent boxes" dedup pass is gone, so Box 1 and Box 14 can share an amount.
 
@@ -206,7 +222,7 @@ A fillable K-1 that was filled in and simply saved keeps its values in form fiel
 - A value that is also printed inside its box is not read twice. Hidden fields are ignored.
 - Text that is not one clear amount (`SEE STMT`), or a code with no amount, leaves the box blank with a warning quoting it.
 
-A filled field never just disappears: a field or page of fields that can't be read, and a typed dollar amount outside every box the app reads (such as Box 21), each give a `form_fields:` warning.
+A filled field never just disappears: a field or page of fields that can't be read, and a typed dollar amount outside every box the app reads (such as a field the form doesn't have), each give a `form_fields:` warning.
 
 #### Pass 4 — Coordinate Validation (`extractor/coordinate_validator.py`)
 
@@ -244,6 +260,8 @@ Each entry in `FIELD_MAP` is a dict with these keys:
 | `section` | str | IRS section grouping (must be in `SECTIONS_ORDER`) |
 | `search_direction` | str | `"right"` or `"below"` — which search function to call |
 | `multi_code` | bool | Optional; `True` for boxes 11, 13, 14, 15, 17, 18, 19, 20 |
+| `reader` | str | Optional; the field is read by its own function in `other_items.py`, not by the label search |
+| `name` | str | Optional; the shown name where the label alone isn't clear ("Recourse, ending") |
 | `legacy_labels` | list | Optional; older label texts tried when `label` isn't found (e.g. Item H for partner type) |
 
 `BOX_20_CODES` maps letter codes (`"Z"`, `"AH"`, etc.) to their IRS description strings. Not currently used in extraction logic — it's a reference dictionary for potential future use in the Warnings sheet or UI tooltips.
@@ -299,6 +317,12 @@ All routes are in `app.py`. Session state is stored in the module-level `_sessio
 | `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"], ["occurrence"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added; `occurrence` picks one of several equal codes). Names and ID numbers are updated on the result too. Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The page only posts a value that really changed |
 | `GET /export` | `?layout=sheet\|tabs\|files&show=filled\|all\|choose&fields=box_1,...` | — | Streams `k1_export.xlsx`, or `k1_export.zip` for `files`. Defaults: `sheet`, `filled`. An unknown choice → 400 |
 | `GET /export/counts` | Same as `/export` | — | `{shown, hidden, left_out, kept}`: field counts, ID numbers left out, unticked fields that stay visible because of a warning |
+| `POST /undo` | JSON `{"file_id"}` | — | Takes back the K-1's last correction, with its warnings |
+| `POST /reviewed` | JSON `{"file_id", "reviewed"}` | — | Sets or clears the mark. Any edit clears it |
+| `GET /page/<file_id>/<n>` | — | — | The picture of page n, only for the K-1 it belongs to |
+| `GET /save`, `POST /open` | Saved-work file as the plain body | — | Saves everything, or replaces everything. A bad file → 400 and no change |
+| `GET`, `POST`, `DELETE /compare` | Saved-work file as the plain body | — | The comparison; opens or closes last year's file |
+| `GET /export/csv`, `GET /print` | Same as `/export` | — | The CSV; the printed review sheets |
 
 **Session state flow:**
 1. `/upload` → writes to `data["uploads"]`, sets `data["status"][fid] = "pending"`
@@ -321,7 +345,9 @@ Built in `excel/workbook_builder.py` with openpyxl.
 | Function | Result |
 |---|---|
 | `build_workbook(results, layout, choice, names)` | One workbook: `"sheet"` (tab "K-1s") or `"tabs"` ("Overview" and a tab per K-1). Both end with "Warnings" |
-| `build_zip(results, choice, names)` | One workbook per PDF. A PDF with several K-1s also gets an Overview |
+| `build_zip(results, choice, names)` | One workbook per PDF, and `Summary.xlsx` with the totals and the comparison. A PDF with several K-1s also gets an Overview |
+| `build_csv(results, choice, names)` | One row per K-1, from the same plan. Only the fields that show. UTF-8 with a BOM |
+| `review_sheets(...)` | What `templates/print.html` prints |
 | `field_counts(results, layout, choice)` | The counts for the Export screen |
 
 `names` maps each `source_file` (a temporary path) to the file name the user knows.
@@ -337,6 +363,12 @@ Built in `excel/workbook_builder.py` with openpyxl.
 **Values:** `_amount()` turns text that is clearly one amount into a number with the format `#,##0;(#,##0)`, with cents when printed. `capital_withdrawals` is always written negative. Each letter code has its own row. `form_labels.TEXT_FIELDS` stay text. All text goes through `_Sheet.write()`, which stores `=...` as text and removes control characters.
 
 **Status:** "Read from PDF", "Check" (amber) or "Corrected by hand". An empty, unflagged field has none.
+
+**Totals** (more than one readable K-1): `_total_rows()` adds only values that are an amount and not `low`, and counts the K-1s left out as blank or unclear. Partnerships are told apart by EIN, or by name when the EIN is masked or missing.
+
+**Compare** (while last year's file is open): written from `compare.compare()`. Last year's ID numbers go through the same `_Redactor`.
+
+**CSV text** that starts with `=`, `+`, `-`, `@`, a tab or a line break, and isn't an amount, gets a `'` in front.
 
 **Names:** tab and file names are unique ignoring case, and never hold anything shaped like an SSN or EIN.
 
@@ -356,7 +388,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something other than a widget, a drawn box, a check glyph or strokes inside the box, is reported as "could not be read reliably" rather than guessed.
 
-**In-memory sessions:** All session data lives in the `_sessions` module dict. Restarting the server loses all in-progress work. The downloaded Excel is the only persistent artifact.
+**In-memory sessions:** All session data lives in the `_sessions` module dict. Restarting the server loses all in-progress work. Only downloads persist: Excel, CSV and the saved-work file.
 
 **Single-process concurrency:** The Flask development server is single-process. Two browser tabs sharing a session UUID will share state, which can produce race conditions. Multiple simultaneous users are not supported.
 
@@ -366,9 +398,11 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Whole-dollar amounts from 1 to 23** look like box numbers. They are read when their place makes it clear, and otherwise left blank with a warning.
 
-**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. In a box with letter codes, one code without an amount or one amount without a code leaves the whole box blank with a warning, because the amounts may be printed a line off. Box 21 and Item N have no field in this app, so their amounts always give a warning.
+**Numbers that fit no box** are never dropped silently. Every number in Part III and Items K to N is read into a box or named in a warning with its page and place (`stray_numbers` in `field_extractor.py`). A number in an unusual shape, such as `1,234-` or `<1,234>`, and a statement reference, such as `See Stmt 24`, leave the box blank with a warning. In a box with letter codes, one code without an amount or one amount without a code leaves the whole box blank with a warning, because the amounts may be printed a line off.
 
-**Tax year detection is greedy:** `\b(20\d{2})\b` takes the first 4-digit year found on the K-1's form page. If the form header includes a prior year reference (e.g., "amended 2023 return"), it will fingerprint as 2023 and load the wrong bounds file.
+**Other K-1 forms:** `page_grouper.other_form()` knows Forms 1120-S and 1041 by the title in the page's heading. They are never read: a PDF with only such a form gives an error result with its `form`, and such a page among 1065 K-1s is named in a warning. To support one, add its blank IRS form to `tests/pdfs/` and build a field map from it.
+
+**Speed and memory:** 100 one-page K-1s take about 35 seconds on a 2026 laptop, mostly in pdfplumber. The app uses about 200 MB at its highest.
 
 ---
 
@@ -382,7 +416,8 @@ Built in `excel/workbook_builder.py` with openpyxl.
    - `section`: must be an existing value in `SECTIONS_ORDER`, or add a new section to that list
    - `search_direction`: `"right"` for most fields; `"below"` for multi-line text blocks
 2. If the field has sub-codes (like Box 20), set `"multi_code": True` and add handling in the orchestrator's `_extract_fields()` loop.
-3. Fields named `box_*`, `capital_*` or `liability_*` are placed by `form_labels.py`. Add any other field to `_ITEMS` and `GROUPS` there.
+   A new field changes what a saved-work file must hold: raise `FORMAT` in `saved_work.py` and decide how older files are opened.
+3. Fields named `box_*`, `capital_*`, `liability_*` or `item_j_*` are placed by `form_labels.py`. Add any other field to `_ITEMS` and `GROUPS` there.
 4. Re-run `calibrate.py` on a fresh set of sample PDFs to add the new field to the bounds config.
 5. Add tests in `tests/test_field_map.py` (field key present check) and `tests/test_field_extractor.py` if the extraction logic differs.
 

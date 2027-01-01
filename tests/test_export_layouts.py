@@ -214,7 +214,7 @@ def test_field_counts_match_the_file():
     for layout in ("sheet", "tabs", "files"):
         counts = field_counts(k1s, layout, Choice())
         ws = reopen(k1s, "tabs" if layout == "files" else layout).worksheets[0 if layout == "sheet" else 1]
-        rows = [x for x in labels(ws, hidden=False) if x and re.match("(Box|Item) |Tax year", x)]
+        rows = [x for x in labels(ws, hidden=False) if x and re.match("(Box|Item) |Tax year|Final K-1|Amended K-1", x)]
         assert counts["shown"] == len(rows)
 
 

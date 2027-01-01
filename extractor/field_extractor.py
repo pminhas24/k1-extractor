@@ -788,6 +788,7 @@ def split_columns(words: list, split: float) -> tuple:
 # it is on, from _ROW_ABOVE above that line to _SAME_LINE_TOLERANCE below it.
 _ROW_PREFIXES = ("capital_", "liability_", "item_n_")
 _ROW_ABOVE = 8.0
+_ITEM_N_ABOVE = 5.0      # its rows are only 12pt apart and its labels one line: nearer is surer
 
 
 def _row_mid(label_bbox: dict) -> float:
@@ -838,7 +839,8 @@ def place_amounts(words: list, label_bboxes: dict, exclude_word_ids=frozenset(),
                 continue
             if key in rows:
                 d = w_mid - rows[key]
-                if -_ROW_ABOVE <= d <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
+                row_above = _ITEM_N_ABOVE if key.startswith("item_n_") else _ROW_ABOVE
+                if -row_above <= d <= _SAME_LINE_TOLERANCE and w["x0"] >= bb["x1"] - 1:
                     on_row.append(key)
                 elif abs(d) <= _BELOW_MAX:
                     near_row.append((abs(d), key))
