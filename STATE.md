@@ -9,10 +9,12 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
 - **Released:** v1.0 (2026-12-25), tag `v1.0` at e4599c5. The older goal items (a)-(e) are all done and verifier-PASSED.
 - **Active work:** version 1.1 on branch `feat/v1.1` (from main f75e9f4), plan pasted by Parneet: one run, two
   passes. Not pushed. Parneet pushes, merges, tags and releases.
-- **Pass 1 (build):** all 8 features committed. Feature 8 is reduced: the blank Forms 1120-S and 1041 K-1 are
+- **Pass 1 (build):** all 8 features committed. Features 3 and 4 were reduced in pass 2 (see below).
+  Feature 8 is reduced: the blank Forms 1120-S and 1041 K-1 are
   missing from `tests/pdfs/`, so those forms are only named, never read.
 - **Pass 2 (fix everything):** list below done. Verifier round 1 (e801f38): FAIL, six findings. Round 2 (4faaf20): FAIL, two of them only partly fixed, and outdated docs. Round 3 (1b119c0): FAIL on checkboxes a third time, so the Final K-1, Amended K-1
   and Item M readers were taken out (plan, pass 2 step 7). Item G reads its boxes with the v1.0 code again.
+  Round 4 (99414c7): **PASS**. Next: Parneet reviews and pushes.
 - **Full `pytest` suite:** 1516 tests (2026-12-31), 1296 before v1.1. Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
 
