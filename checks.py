@@ -58,10 +58,6 @@ def own_checks(k1: dict) -> list:
     if dividends and dividends[1] is not None and dividends[1] > (dividends[0] or 0):
         found.append("box_6b: qualified dividends are part of ordinary dividends, but Box 6b is more than "
                      f"Box 6a. {_CHECK}")
-    ending = _amounts(k1, "capital_ending")
-    if value_of(k1, "final_k1") == "Yes" and ending and ending[0]:
-        found.append(f"capital_ending: this is marked as the final K-1, but the ending capital account is "
-                     f"{ending[0]:,}, not zero. {_CHECK}")
     return found
 
 
@@ -105,10 +101,8 @@ def batch_checks(k1s: dict) -> dict:
             same[key].append(fid)
     for fids in same.values():
         for fid in fids if len(fids) > 1 else []:
-            amended = any(value_of(k1s[f], "amended_k1") == "Yes" for f in fids)
             found[fid].append(f"duplicate: This K-1 is here {len(fids)} times: same partner, partnership and year. "
-                              + ("One of them is marked as amended. Keep only the right one."
-                                 if amended else "Check that it isn't counted twice."))
+                              "Check that it isn't counted twice. If one of them is amended, keep only that one.")
 
     for id_key, name_key, text in (
             ("partnership_ein", "partnership_name", "the same partnership EIN also comes with the name"),

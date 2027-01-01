@@ -8,8 +8,8 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 
 - **The PDF beside the values.** Choose a value and the page shows where it was read. If the place isn't known exactly, nothing is marked. You can zoom and open the attachment pages.
 - **Faster review.** Tick K-1s as reviewed, undo corrections, see what was read before you changed it, search, sort, and use the keyboard.
-- **More of the form:** Item J, both columns of Item K1, Items M and N, Box 21, and the Final K-1 and Amended K-1 boxes. The tax year can be corrected, and a date above the form's title is no longer taken for it.
-- **More checks,** as warnings only: Box 4c against 4a and 4b, Box 6b against 6a, a final K-1 with capital left, the same K-1 twice, one ID number with two names, and mixed tax years.
+- **More of the form:** Item J, both columns of Item K1, Item N and Box 21. The tax year can be corrected, and a date above the form's title is no longer taken for it.
+- **More checks,** as warnings only: Box 4c against 4a and 4b, Box 6b against 6a, the same K-1 twice, one ID number with two names, and mixed tax years.
 - **Save my work** and **Open saved work.**
 - **Compare with last year,** from a saved-work file, also as a tab in Excel.
 - **More ways out:** a Totals tab, a CSV file, and review sheets to print.
@@ -22,7 +22,8 @@ Reads Schedule K-1 (Form 1065) PDFs on your own computer and puts the values in 
 - **Scans and photos.** The tool reads text, not pictures. If a scan has text added by software (OCR), it reads that text, but the digits may be wrong. It can't always tell that a PDF is such a scan.
 - **Attachments and statements.** Only the K-1 form itself is read. If a box says "STMT", look up the amount and enter it by hand. You can open the pages beside the values.
 - **Other K-1s:** Form 1120-S, Form 1041, Form 8865 and state K-1s. Forms 1120-S and 1041 are recognised by their title only, and that was not tested on the real forms.
-- **Items on the left half that aren't listed above,** such as Item D, H, I2, K2 and K3, are not read.
+- **Items on the left half that aren't listed above,** such as Items D, H, I2, K2 and K3, are not read.
+- **The Final K-1 and Amended K-1 boxes, and Item M (contributed property).** The tool doesn't read these checkboxes and gives no warning about them. Look at the PDF.
 - **A K-1 laid out very differently from the IRS form** may not be recognised. Then nothing is read and a warning says so.
 
 **What can still go wrong**

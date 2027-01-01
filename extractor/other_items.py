@@ -1,15 +1,11 @@
-"""Items that the box-by-box rules can't read: the tax year, the Final and Amended
-K-1 checkboxes, and Items J, M and N.
+"""Items that the box-by-box rules can't read: the tax year, and Items J and N.
 
 Like everything in the extractor these never guess. What isn't clear comes back
 blank ("low") with a warning in the same "field_key: text" form.
 """
 import re
 
-from extractor.field_extractor import (
-    MARK_TEXTS, _center_x, _doctop, _inside, _mid, _option_state, _vcenter, find_all_label_positions,
-    find_label_position, option_mark, without_unclear,
-)
+from extractor.field_extractor import _center_x, _doctop, _mid, find_label_position
 from extractor.models import FieldValue
 
 _ROW = 4.0               # words whose tops differ less are on one printed line
@@ -58,70 +54,6 @@ def find_tax_year(printed_words: list) -> tuple:
         return "", [], (f"found {others[0][0]} on the page, but not where the form prints its year, so it may be "
                         f"another date. {_BY_HAND}")
     return "", [], f"not found on the PDF. {_BY_HAND}"
-
-
-# ------------------------------------------------------------------ checkboxes
-
-_NEAR_A_BOX = 10.0       # a mark this close to a box, but not in it, may belong to it
-
-
-def _checkbox(words: list, x0: float, row: float, checkboxes: dict) -> tuple:
-    """("yes", "no", "unclear" or "no box", the box it says so or None) for the box left of
-    the text that starts at x0 on the line with its middle at row."""
-    boxes = checkboxes.get("boxes", [])
-    marks, unclear_boxes = without_unclear(
-        boxes, [*checkboxes.get("marks", []), *(w for w in words if w["text"].strip() in MARK_TEXTS)])
-    if option_mark(x0, row, unclear_boxes, []):
-        return "unclear", None
-    has_box, checked = _option_state(x0, row, boxes, marks)
-    if checked:
-        ticked = [b for b in boxes if b.get("checked") or any(_inside(m, b) for m in marks)]
-        return "yes", option_mark(x0, row, ticked, marks)
-    own = option_mark(x0, row, boxes, [])
-    loose = [m for m in marks if m.get("source") != "glyph" or m.get("standalone")]
-    if own and any(abs(_center_x(m) - _center_x(own)) <= _NEAR_A_BOX
-                   and abs(_vcenter(m) - _vcenter(own)) <= _NEAR_A_BOX
-                   and not any(_inside(m, b) for b in boxes) for m in loose):
-        return "unclear", None
-    return ("no" if has_box else "no box"), own
-
-
-def read_ticked(words: list, label: str, checkboxes: dict | None) -> tuple:
-    """(value, mark, problem) for a single checkbox such as "Final K-1": "Yes", "No", or
-    "" when there is no box to be seen."""
-    plain = [w for w in words if w["text"].strip() not in MARK_TEXTS]
-    states = [_checkbox(words, bb["x0"], _vcenter(bb["words"][0]), checkboxes or {})
-              for bb in find_all_label_positions(plain, label)]
-    for wanted, value in (("unclear", ""), ("yes", "Yes"), ("no", "No")):
-        for state, mark in states:
-            if state == wanted:
-                return value, mark, "there is a mark near this checkbox, but not clearly in it. " \
-                                    "Check the PDF and enter Yes or No by hand." if wanted == "unclear" else ""
-    return "", None, ""
-
-
-ITEM_M_QUESTION = "Did the partner contribute property with a built-in gain (loss)"
-
-
-def read_item_m(words: list, checkboxes: dict | None) -> tuple:
-    """(value, mark, problem) for Item M, answered with a Yes and a No box."""
-    plain = [w for w in words if w["text"].strip() not in MARK_TEXTS]
-    question = find_label_position(plain, ITEM_M_QUESTION)
-    if question is None:
-        return "", None, ""
-    by_hand = "Check the PDF and enter Yes or No by hand."
-    answers = {}
-    for w in plain:
-        text = w["text"].lower()
-        if text in ("yes", "no") and -2 <= _mid(w) - _mid(question) <= 25 and w["x0"] < question["x1"]:
-            answers.setdefault(text, _checkbox(words, w["x0"], _vcenter(w), checkboxes or {}))
-    states = [state for state, _ in answers.values()]
-    if len(answers) < 2 or "unclear" in states or states == ["no box"] * 2:
-        return "", None, f"the Yes and No checkboxes could not be read reliably. {by_hand}"
-    ticked = [(text, mark) for text, (state, mark) in answers.items() if state == "yes"]
-    if len(ticked) == 2:
-        return "", None, f"both Yes and No appear marked. {by_hand}"
-    return (ticked[0][0].capitalize(), ticked[0][1], "") if ticked else ("", None, "")
 
 
 # ---------------------------------------------------------------------- Item J

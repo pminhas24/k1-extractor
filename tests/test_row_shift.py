@@ -70,7 +70,7 @@ def test_every_amount_is_right_or_blank_with_a_warning(tmp_path, monkeypatch, sh
             continue
         if key in ("partner_type", "partner_name", "partner_ein",
                    "partnership_name", "partnership_ein", "entity_type",
-                   "final_k1", "amended_k1", "tax_year"):      # not amounts; read since 1.1
+                   "tax_year"):      # not amounts; read since 1.1
             continue
         # Anything else is blank, and blank where a value was printed is flagged.
         assert value in ("", []), (shift, key, value)

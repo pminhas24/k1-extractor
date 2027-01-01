@@ -48,7 +48,7 @@ k1-extractor/
 │   ├── fingerprint.py             Pass 1: detects vendor software and tax year from first-page text
 │   ├── page_grouper.py            Pass 2: tells K-1 form pages from attachments, one group per partner
 │   ├── field_extractor.py         Pass 3: label-driven value extraction, multi-code pairs, Item G checkbox reader
-│   ├── other_items.py             Items J, M and N, the Final and Amended boxes, and the tax year
+│   ├── other_items.py             Items J and N, and the tax year
 │   ├── checkboxes.py              Collects checkbox evidence (widgets, drawn boxes, check marks) per page
 │   ├── identity.py                Item B/E/F areas, SSN/EIN shapes, address detection
 │   ├── form_fields.py             Reads values typed into a fillable PDF's text fields
@@ -103,7 +103,7 @@ k1-extractor/
 │   ├── test_workbook_builder.py   Sheet presence, row counts, cell values, warning log
 │   ├── test_page_view.py          Page pictures, positions, memory limit
 │   ├── test_faster_review.py      Reviewed marks, undo, keyboard, search, sort
-│   ├── test_more_items.py         Items J, M, N, Box 21, checkboxes, liability columns, tax year
+│   ├── test_more_items.py         Items J, N, Box 21, liability columns, tax year
 │   ├── test_checks.py             Checks within and between K-1s
 │   ├── test_saved_work.py         Saving, opening, and refusing changed files
 │   ├── test_more_exports.py       Totals, CSV, print sheets, comparison
@@ -199,10 +199,6 @@ Used for the answers printed below their label: `partnership_name`, `partner_nam
 **`extract_multi_code_pairs(section_words)`**
 
 Boxes 11, 13, 14, 15, 17, 18, 19 and 20 contain multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts, which the orchestrator wraps into `MultiCodeField` objects. Each section is bounded to its own column (from 30 pt left of its label, where the code box sits, to the next column) and from its label down to the next label or box number in that column, so codes never leak into the next box or across Part III's columns. `extract_multi_code_section()` also returns amounts found on a line with no code letter; the orchestrator never guesses a code for them and warns instead, naming the amount.
-
-**Checkboxes: Item G, Item M, Final and Amended K-1**
-
-For every checkbox, only ink that clearly is a tick counts as one: a check glyph, an X, a dark-filled box, or a stroke in the middle of the box and not much larger. Any other character, dark shape, picture, note or crossing line on a box makes it *unclear*: the value is blank with a warning, never "No". A background that covers more than half the page is ignored.
 
 **Item G — partner type on the 2025 form (`read_item_g`, `checkboxes.py`)**
 
@@ -390,7 +386,9 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Temp files:** `client_files.py` keeps each upload in this run's own temp folder, deletes it when its extraction ends, and clears folders of earlier runs at startup. See SECURITY.md, section 5. A PDF is read once; a second `/extract` for the same id does nothing.
 
-**Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something the app doesn't recognise as a tick, is reported as "could not be read reliably" rather than guessed.
+**Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something the app doesn't recognise as a tick, is never guessed: the partner type stays blank with a warning.
+
+**Final K-1, Amended K-1 and Item M are not read.** A version 1.1 reader for these checkboxes was taken out: a ticked box could come out as "No" without a warning when the mark was an unusual one. Item G doesn't have that problem, because an unmarked pair always gives a warning.
 
 **In-memory sessions:** All session data lives in the `_sessions` module dict. Restarting the server loses all in-progress work. Only downloads persist: Excel, CSV and the saved-work file.
 

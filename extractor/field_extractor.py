@@ -334,13 +334,6 @@ def _option_state(option_x0: float, row_center: float, boxes: list, marks: list)
     )
 
 
-def without_unclear(boxes: list, marks: list) -> tuple:
-    """(the clear marks, the boxes that have only unclear ink on them)."""
-    clear = [m for m in marks if not m.get("unclear")]
-    return clear, [b for b in boxes if not b.get("checked") and not any(_inside(m, b) for m in clear)
-                   and any(m.get("unclear") and _inside(m, b, pad=0) for m in marks)]
-
-
 def option_mark(option_x0: float, row_center: float, boxes: list, marks: list) -> dict | None:
     """The ticked box (or the mark, when no box is drawn) left of an option's text."""
     near = [o for o in [*boxes, *marks]
@@ -371,7 +364,7 @@ def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
     # drop them before matching the label, and treat them as marks.
     mark_words = [w for w in words if _is_mark_word(w)]
     plain = [w for w in words if not _is_mark_word(w)]
-    marks, unclear_boxes = without_unclear(boxes, list(checkboxes.get("marks", [])) + mark_words)
+    marks = list(checkboxes.get("marks", [])) + mark_words
 
     g_bbox = find_label_position(plain, ITEM_G_LABEL)
     if g_bbox is None:
@@ -386,9 +379,6 @@ def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
         return unreadable
 
     general_x0 = g_bbox["words"][1]["x0"]   # where the "General ..." option text starts
-    if option_mark(general_x0, row_center, unclear_boxes, []) or option_mark(
-            limited_bbox["x0"], _vcenter(limited_bbox), unclear_boxes, []):
-        return unreadable
     general_has_box, general_checked = _option_state(general_x0, row_center, boxes, marks)
     limited_has_box, limited_checked = _option_state(
         limited_bbox["x0"], _vcenter(limited_bbox), boxes, marks)

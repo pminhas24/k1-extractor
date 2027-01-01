@@ -11,7 +11,7 @@ from extractor.page_grouper import FORM, OTHER, group_pages, other_form
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
 from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
-from extractor.other_items import find_tax_year, item_n_labels, read_item_j, read_item_m, read_ticked
+from extractor.other_items import find_tax_year, item_n_labels, read_item_j
 from extractor.identity import find_tin, item_area_bottom, looks_like_address, tin_words
 from extractor.field_extractor import (
     find_field_label,
@@ -485,13 +485,6 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             warnings.append(f"{field_key}: found {' and '.join(found)}. Item N may be printed a row too "
                             f"low, so it is not clear which amount is which. Check the PDF and enter it by hand.")
 
-    answers = {key: read_ticked(printed_words, label, checkboxes)
-               for key, label in (("final_k1", "Final K-1"), ("amended_k1", "Amended K-1"))}
-    answers["item_m"] = read_item_m(printed_words, checkboxes)
-    for field_key, (value, mark, problem) in answers.items():
-        fields[field_key] = read(value, "low" if problem else "high" if value else "not_found", [mark])
-        if problem:
-            warnings.append(f"{field_key}: {problem}")
     shares, share_words, share_warnings, share_ids = read_item_j(all_words, found_labels)
     for field_key, fv in shares.items():
         fields[field_key] = read(fv.value, fv.confidence, share_words[field_key])

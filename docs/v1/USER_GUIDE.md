@@ -36,14 +36,14 @@ Close the black console window. That stops the tool. The temporary copies of you
 
 ## What This Tool Does
 
-K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and pulls out the partnership and partner details, Boxes 1 to 21, the partner's shares (Item J), the liabilities, the capital account and Items M and N. It does this for as many K-1s as you give it at once, and one PDF can hold several partners' K-1s.
+K-1 Extractor reads Schedule K-1 (Form 1065) PDFs and pulls out the partnership and partner details, Boxes 1 to 21, the partner's shares (Item J), the liabilities, the capital account and Item N. It does this for as many K-1s as you give it at once, and one PDF can hold several partners' K-1s.
 
 You check the values on screen, correct what needs it, and download an Excel file with your K-1s side by side. You can also save your work, open it again, and compare with last year.
 
 **What it does not do:**
 
 - It does not replace your review. Check every value against the PDF. "No warnings" means the tool noticed nothing, not that the K-1 is right.
-- It does not read pictures of K-1s (scans and photos), statements or attachments, or K-1s of other forms (1120-S, 1041).
+- It does not read pictures of K-1s (scans and photos), statements or attachments, the Final K-1, Amended K-1 and Item M checkboxes, or K-1s of other forms (1120-S, 1041).
 - It does not export to ProConnect or Lacerte, or to any other tax software. It only recognizes those names when they are printed on a K-1. The output is Excel, CSV and paper.
 
 The full list of limits is in [RELEASE_NOTES_v1.1.md](../RELEASE_NOTES_v1.1.md). The version you have is shown at the top right of the app.
@@ -273,7 +273,7 @@ Please check the values against the PDF before using them. The note at the top o
 
 **Warnings** are shown in amber beside the field they are about. Click the number of warnings (for example **"2 warnings"**) to jump to the first one, then use **Next** and **Previous**. For example, on the 2025 K-1 the general or limited partner question is **Item G**, answered with two checkboxes. If neither box is marked, both are marked, or they can't be read, the field is left empty with a warning. The tool never guesses.
 
-**Checks:** the tool also warns when Boxes 4a and 4b don't add up to 4c, when Box 6b is more than 6a, when a final K-1 still has capital at the end, when the same K-1 is there twice, when one ID number comes with two names, and when tax years are mixed. These never change a value. A warning goes away when the values no longer disagree.
+**Checks:** the tool also warns when Boxes 4a and 4b don't add up to 4c, when Box 6b is more than 6a, when the same K-1 is there twice, when one ID number comes with two names, and when tax years are mixed. These never change a value. A warning goes away when the values no longer disagree.
 
 **Attachments:** the tool reads the K-1 form itself, not the statements that come with it. A warning at the top of the K-1 names those pages, for example "Pages 2 and 3 were treated as attachments". If a box says "STMT", its amount is on one of them: look it up and enter it by hand. If a page might be another K-1 but the tool can't tell, it says that too.
 

@@ -52,20 +52,6 @@ FIELD_MAP = {
         "search_direction": "right",
     },
 
-    "final_k1": {
-        "label": "Final K-1",
-        "display_name": "Final K-1",
-        "section": "Partnership Information",
-        "search_direction": "right",
-        "reader": "checkbox",
-    },
-    "amended_k1": {
-        "label": "Amended K-1",
-        "display_name": "Amended K-1",
-        "section": "Partnership Information",
-        "search_direction": "right",
-        "reader": "checkbox",
-    },
     **{f"item_j_{row}_{column}": {
         "label": f"Share of {row}, {column} (%)",
         "display_name": f"Item J: {row.capitalize()}, {column.capitalize()} (%)",
@@ -284,13 +270,6 @@ FIELD_MAP = {
         "search_direction": "right",
     },
 
-    "item_m": {
-        "label": "Contributed property with a built-in gain or loss",
-        "display_name": "Item M: Contributed Property with Built-in Gain (Loss)",
-        "section": "Capital Account",
-        "search_direction": "right",
-        "reader": "item_m",
-    },
     "item_n_beginning": {
         "label": "Net unrecognized Section 704(c) gain or (loss), beginning",
         "display_name": "Item N: Net Unrecognized Sec. 704(c) Gain (Loss), Beginning",

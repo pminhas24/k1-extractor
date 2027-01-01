@@ -41,12 +41,6 @@ def test_box_6b_is_not_more_than_6a(a, b, warned):
     assert own(box_6a=a, box_6b=b) == (["box_6b"] if warned else [])
 
 
-@pytest.mark.parametrize("final, ending, warned", [("Yes", "0", False), ("Yes", "10", True), ("Yes", "(10)", True),
-                                                   ("No", "10", False), ("Yes", "", False)])
-def test_a_final_k1_ends_at_zero(final, ending, warned):
-    assert own(final_k1=final, capital_ending=ending) == (["capital_ending"] if warned else [])
-
-
 def batch(*k1s):
     found = checks.batch_checks({f"f{i}": k for i, k in enumerate(k1s)})
     return [[w.split(":")[0] for w in found.get(f"f{i}", [])] for i in range(len(k1s))]
@@ -82,7 +76,7 @@ def test_an_unreadable_pdf_takes_no_part():
 
 def test_warnings_have_no_id_numbers_and_change_nothing():
     k1s = {str(i): k for i, k in enumerate([k1(), k1(), k1("Test Partner Bravo", firm="Other LP", year="2024",
-                                                            final_k1="Yes", capital_ending="5", box_4a="1")])}
+                                                            box_4a="1")])}
     before = copy.deepcopy(k1s)
     text = " ".join(w for ws in checks.all_warnings(k1s).values() for w in ws)
     assert k1s == before and "duplicate" in text and "tax_year" in text

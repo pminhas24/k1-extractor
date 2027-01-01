@@ -207,14 +207,14 @@ def test_a_field_with_a_warning_is_never_hidden(layout, sheet, warning, label):
 
 def test_field_counts_match_the_file():
     k1s = [_k1(warnings=["low_confidence: box_2"])]
-    assert field_counts(k1s, "sheet", Choice("all")) == {"shown": 57, "hidden": 0, "left_out": [], "kept": []}
+    assert field_counts(k1s, "sheet", Choice("all")) == {"shown": 54, "hidden": 0, "left_out": [], "kept": []}
     counts = field_counts(k1s, "tabs", Choice(CHOOSE, frozenset({"box_1", "partnership_ein"})))
-    assert counts == {"shown": 3, "hidden": 53, "left_out": ["Item E Partner's SSN or TIN"],
+    assert counts == {"shown": 3, "hidden": 50, "left_out": ["Item E Partner's SSN or TIN"],
                       "kept": ["Box 2 Net rental real estate income (loss)"]}
     for layout in ("sheet", "tabs", "files"):
         counts = field_counts(k1s, layout, Choice())
         ws = reopen(k1s, "tabs" if layout == "files" else layout).worksheets[0 if layout == "sheet" else 1]
-        rows = [x for x in labels(ws, hidden=False) if x and re.match("(Box|Item) |Tax year|Final K-1|Amended K-1", x)]
+        rows = [x for x in labels(ws, hidden=False) if x and re.match("(Box|Item) |Tax year", x)]
         assert counts["shown"] == len(rows)
 
 

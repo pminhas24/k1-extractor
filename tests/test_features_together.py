@@ -106,7 +106,6 @@ def test_ids_typed_into_other_fields_stay_out_of_every_warning(client):  # noqa:
     rows = read(client, ("all.pdf", fixture("multi_partner.pdf")), ("again.pdf", fixture("multi_partner.pdf")))
     edit(client, rows[0], "partner_name", "Someone Else")
     edit(client, rows[1], "tax_year", "2023")
-    edit(client, rows[1], "final_k1", "Yes")
     notes = " ".join(n["message"] for r in client.get("/preview").json for n in r["notes"])
     assert "Someone Else" in notes
     assert not re.search(r"\d{2,3}-?\d{2,7}-?\d{0,4}(?=\D)(?<=\d{9})|\d{3}-\d{2}-\d{4}|\d{2}-\d{7}", notes)
@@ -136,13 +135,13 @@ def test_a_scan_goes_through_every_feature(client):  # noqa: F811
     rows = read(client, ("scan.pdf", pdf([SCAN])), ("demo.pdf", fixture("k1_2025_demo.pdf")))
     scan = rows[0]
     assert "looks like a scan" in scan["notes"][0]["message"] and scan["form"] == ""
-    for key, value in (("partner_name", "Typed Partner"), ("box_4a", "5"), ("box_4c", "7"), ("final_k1", "Yes"),
-                       ("capital_ending", "9"), ("item_j_profit_ending", "12.5"), ("box_1", "3")):
+    for key, value in (("partner_name", "Typed Partner"), ("box_4a", "5"), ("box_4c", "7"),
+                       ("item_j_profit_ending", "12.5"), ("box_1", "3")):
         assert edit(client, scan, key, value).status_code == 200
     assert client.post("/reviewed", json={"file_id": scan["file_id"], "reviewed": True}).status_code == 200
     now = client.get("/preview").json[0]
     notes = " ".join(n["message"] for n in now["notes"])
-    assert now["reviewed"] and "scan" in notes and "Box 4c says 7" in notes and "not zero" in notes
+    assert now["reviewed"] and "scan" in notes and "Box 4c says 7" in notes
     client.post("/undo", json={"file_id": scan["file_id"]})
     last = client.get("/save").data
     assert client.post("/open", data=last).status_code == 200

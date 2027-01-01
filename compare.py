@@ -15,7 +15,6 @@ EMPTIED, NEW, UNCLEAR, CHANGED = "Filled last year, empty now", "New this year",
 
 # What the match itself is made of, and the year, which is in the heading.
 _NOT_COMPARED = frozenset({"partnership_ein", "partner_ein", "tax_year"})
-_TICKS = frozenset({"final_k1", "amended_k1"})      # "No" is an empty box
 
 
 def _match_key(k1: dict):
@@ -42,8 +41,6 @@ def _cells(k1: dict, key: str) -> dict:
         while (code, n) in found:
             n += 1
         text = v["value"].strip()
-        if key in _TICKS and text == "No":
-            text = ""
         found[(code, n)] = (text, v["confidence"] == "low" and not v["corrected"])
     return found
 

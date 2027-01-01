@@ -14,15 +14,13 @@ _ITEMS = {
     "partner_name": ("Item F", "Partner's name"),
     "partner_type": ("Item G", "General or limited partner"),
     "entity_type": ("Item I1", "Type of entity"),
-    "final_k1": ("", "Final K-1"),
-    "amended_k1": ("", "Amended K-1"),
 }
 
 _DEDUCTIONS_AND_OTHER = tuple(f"box_{n}" for n in range(12, 22))
 
 # (id, title, field keys) in the order of the Review screen.
 GROUPS = [
-    ("partnership", "Partnership", ["partnership_ein", "partnership_name", "tax_year", "final_k1", "amended_k1"]),
+    ("partnership", "Partnership", ["partnership_ein", "partnership_name", "tax_year"]),
     ("partner", "Partner", ["partner_name", "partner_ein", "partner_type", "entity_type"]),
     ("income", "Income", [k for k in FIELD_MAP
                           if k.startswith("box_") and k not in _DEDUCTIONS_AND_OTHER]),
@@ -30,10 +28,10 @@ GROUPS = [
     ("shares", "Share of profit, loss and capital", [k for k in FIELD_MAP if k.startswith("item_j_")]),
     ("capital", "Capital account", [k for k in FIELD_MAP if k.startswith("capital_")]),
     ("liabilities", "Liabilities", [k for k in FIELD_MAP if k.startswith("liability_")]),
-    ("built_in", "Built-in gain or loss", ["item_m", "item_n_beginning", "item_n_ending"]),
+    ("built_in", "Built-in gain or loss", ["item_n_beginning", "item_n_ending"]),
 ]
 
-TEXT_FIELDS = frozenset(_ITEMS) | {"box_16", "item_m"}
+TEXT_FIELDS = frozenset(_ITEMS) | {"box_16"}
 PERCENT_FIELDS = frozenset(k for k in FIELD_MAP if k.startswith("item_j_"))
 _KNOWN = frozenset(FIELD_MAP) | {"tax_year"}
 

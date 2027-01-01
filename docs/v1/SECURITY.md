@@ -157,13 +157,13 @@ desktop.ini
 | File upload limits | Not set | Add `MAX_CONTENT_LENGTH` to Flask config |
 | Concurrent users | Single-process threading | Switch to Gunicorn with multiple workers |
 | CSRF protection | Host and Origin checks for the local address | Add CSRF tokens; allow the real host name |
-| Input validation | `secure_filename` on upload; `request.json` guard on `/extract` and `/edit` | Validate field_key against allowed keys in `/edit` to prevent session pollution |
+| Input validation | `secure_filename` on upload; `request.json` guard on `/extract` and `/edit` | Nothing more for `/edit`: it refuses unknown fields and checks lengths |
 
 **Untrusted PDF text:** K-1 PDFs and their filenames come from other people. `static/js/app.js` escapes values and filenames (`escapeHtml`) before they go into `innerHTML`, and `excel/workbook_builder.py` writes text starting with `=` as text, so a crafted PDF can't run a script in the app or a formula in the workbook. Covered by `tests/test_untrusted_text.py`.
 
 **SSNs and EINs in exports:** by default the export contains them. On the Export screen, unticking either one under "Let me choose" leaves it out of the whole file, not just hidden; `tests/test_export_layouts.py` searches every part of the saved files for the numbers. File and tab names never contain them.
 
-**Specific finding on `/edit`:** The `/edit` endpoint accepts a `field_key` from the request body and uses it to update session data without validating that it is a known key from `FIELD_MAP`. An attacker with local network access could inject arbitrary keys into the results dict. For a local-only tool this is low risk, but for any hosted deployment, validate `field_key` against `FIELD_MAP.keys()`.
+**`/edit`:** an unknown `field_key` is refused (404), so a request can't add keys to the results. Values, letter codes and the tax year are checked for length and shape (400), with the same limits as a saved-work file.
 
 ---
 
@@ -237,13 +237,14 @@ All four packages are pinned to specific versions, which is correct for a reprod
 | Package | Version | Status |
 |---|---|---|
 | Flask | 3.0.3 | Current stable at time of development. Flask 3.x line is actively maintained. No known CVEs in 3.0.3. |
-| pdfplumber | 0.11.4 | Current stable. pdfplumber is a pure-Python wrapper around pdfminer.six; no native code security surface. |
+| pdfplumber | 0.11.4 | Pure Python on top of pdfminer.six. It brings `pypdfium2` and `Pillow`, which have native code; see below. |
 | openpyxl | 3.1.5 | Current stable. Writes `.xlsx` files; no network access. No known CVEs in this version. |
 | pytest | 8.2.2 | Current stable at time of development. Test-only dependency; does not ship in any production artifact. |
 
 **Concerns:**
 - None of these packages have known CVEs at the versions pinned.
-- pdfplumber depends on `pdfminer.six`, `Pillow`, and `pypdf` — these are not pinned in `requirements.txt` and will install their latest compatible versions. Pillow in particular has had occasional CVEs (image parsing). For production use, pin the full dependency tree with `pip freeze > requirements-lock.txt`.
+- pdfplumber depends on `pdfminer.six`, `Pillow` and `pypdfium2`. These are not pinned in `requirements.txt`, so an install takes their latest compatible versions. For production use, pin the full dependency tree with `pip freeze > requirements-lock.txt`.
+- **Since 1.1 the app draws each uploaded PDF with PDFium** (through `pypdfium2`) and stores the picture with Pillow. Both are native code, and PDFium has had security fixes for specially made PDFs. A harmful PDF could try to use such a bug with the rights of the person running the app; there is no sandbox around it. Open only PDFs you would open in a PDF reader, and rebuild the exe with current versions of both for each release.
 - Flask 3.x requires Werkzeug 3.x. `secure_filename` from Werkzeug is used correctly on upload.
 
 **Recommendation:** Before hosting for multiple users, run `pip audit` (install with `pip install pip-audit`) to check for CVEs across the full dependency tree including transitive dependencies.
