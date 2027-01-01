@@ -23,6 +23,7 @@ class Element {
     };
   }
   get id() { return this.attrs.id || ''; }
+  get tagName() { return this.tag.toUpperCase(); }
   get hidden() { return 'hidden' in this.attrs; }
   set hidden(on) { if (on) this.attrs.hidden = ''; else delete this.attrs.hidden; }
   get disabled() { return 'disabled' in this.attrs; }

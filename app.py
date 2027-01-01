@@ -1,3 +1,4 @@
+import copy
 import io
 import os
 import re
@@ -137,6 +138,11 @@ def _result_to_dict(result, boxes: bool = True) -> dict:
         "calibrated": getattr(result, "calibrated", True),
         "form_page": result.form_page,
         "pages_used": [i + 1 for i in result.pages_used],
+        # For the Review screen: the values before any correction, what each
+        # correction replaced (for undo), and whether a person ticked the K-1 off.
+        "as_read": copy.deepcopy(fields),
+        "history": [],
+        "reviewed": False,
     }
 
 
@@ -309,12 +315,32 @@ def page_picture(file_id, number):
     return send_file(io.BytesIO(picture[1]), mimetype=picture[0], max_age=0)
 
 
+def _with_originals(result: dict) -> dict:
+    """The fields as the screen needs them: a corrected value also says what was read
+    from the PDF. "original" is None for a code that was added by hand."""
+    as_read, fields = result.get("as_read", {}), {}
+    for key, fv in result["fields"].items():
+        read = as_read.get(key)
+        if isinstance(fv, list):
+            read = read if isinstance(read, list) else []
+            fields[key] = [{**mc, "original": read[i]["value"] if i < len(read) else None}
+                           if mc["corrected"] else mc for i, mc in enumerate(fv)]
+        elif fv["corrected"]:
+            fields[key] = {**fv, "original": read["value"] if isinstance(read, dict) else ""}
+        else:
+            fields[key] = fv
+    return fields
+
+
 @app.route("/preview")
 def preview():
     data = _get_session()
     return jsonify([
         {
-            **result,
+            **{k: v for k, v in result.items() if k not in ("as_read", "history")},
+            "fields": _with_originals(result),
+            "can_undo": bool(result.get("history")),
+            "reviewed": result.get("reviewed", False),
             "file_id": fid,
             "pages": _pages_of(data, fid, result),
             # The same warnings and errors in plain English, tied to their field.
@@ -334,28 +360,36 @@ def _recheck_capital_total(result: dict) -> None:
         result["warnings"].append(warning.replace("The amounts are shown as printed. ", ""))
 
 
+def _asked_k1() -> tuple:
+    """(JSON body, the K-1 it names or None). The body is {} unless it is an object."""
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    fid = body.get("file_id")
+    return body, _get_session()["results"].get(fid) if isinstance(fid, str) else None
+
+
 @app.route("/edit", methods=["POST"])
 def edit():
-    data = _get_session()
-    body = request.json
+    body, result = _asked_k1()
     if not body:
         return jsonify({"error": "JSON body required"}), 400
-    fid = body["file_id"]
-    field_key = body["field_key"]
-    new_value = body["value"]
+    field_key, new_value = body.get("field_key"), body.get("value")
+    if not isinstance(field_key, str) or not isinstance(new_value, str) or not isinstance(
+            body.get("code") or "", str):
+        return jsonify({"error": "field_key, value and code must be text"}), 400
     # "—" is how the preview and Excel show a blank, never a value of its own.
     if str(new_value).strip() == "—":
         return jsonify({"error": "'—' is the blank placeholder, not a value"}), 400
-    result = data["results"].get(fid)
     if not result or field_key not in result["fields"]:
         return jsonify({"error": "unknown file_id or field_key"}), 404
 
     fv = result["fields"][field_key]
+    before = {"field": field_key, "value": copy.deepcopy(fv), "warnings": list(result.get("warnings", []))}
     code = body.get("code")
     changes_listed_code = False
     if code and not isinstance(fv, list) and FIELD_MAP[field_key].get("multi_code"):
         # The box's label wasn't found on the PDF, so it has no list of codes yet.
-        fv = result["fields"][field_key] = []
+        fv = []
     if isinstance(fv, list):
         if not code:
             return jsonify({"error": f"'{field_key}' is a multi-code field; 'code' is required"}), 400
@@ -372,6 +406,7 @@ def edit():
             return jsonify({"error": "a new code needs an amount"}), 400
         else:
             fv.append({"code": code, "value": new_value, "confidence": "high", "corrected": True})
+            result["fields"][field_key] = fv
     else:
         fv["value"] = new_value
         fv["corrected"] = True
@@ -392,7 +427,38 @@ def edit():
     ]
     if field_key.startswith("capital_"):
         _recheck_capital_total(result)
+    result.setdefault("history", []).append(before)
+    result["reviewed"] = False      # what was ticked off is no longer what is there
 
+    return jsonify({"ok": True})
+
+
+@app.route("/undo", methods=["POST"])
+def undo():
+    """Take back the last correction of one K-1, with the warnings it had cleared."""
+    _, result = _asked_k1()
+    if not result:
+        return jsonify({"error": "unknown file_id"}), 404
+    if not result.get("history"):
+        return jsonify({"error": "nothing to undo"}), 400
+    last = result["history"].pop()
+    key = last["field"]
+    result["fields"][key], result["warnings"] = last["value"], last["warnings"]
+    if key in _IDENTITY_KEYS:
+        result[key] = last["value"]["value"]
+    result["reviewed"] = False
+    return jsonify({"ok": True, "field_key": key})
+
+
+@app.route("/reviewed", methods=["POST"])
+def reviewed():
+    """Tick one K-1 off, or take the tick away."""
+    body, result = _asked_k1()
+    if not result:
+        return jsonify({"error": "unknown file_id"}), 404
+    if not isinstance(body.get("reviewed"), bool) or result["errors"]:
+        return jsonify({"error": "a K-1 that could not be read can't be reviewed"}), 400
+    result["reviewed"] = body["reviewed"]
     return jsonify({"ok": True})
 
 

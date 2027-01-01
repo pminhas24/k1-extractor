@@ -67,6 +67,8 @@
   <div class="review-head">
     <button type="button" id="btn-review-back" class="btn">Back</button>
     <h1 tabindex="-1">Review</h1>
+    <span id="reviewed-progress" role="status"></span>
+    <button type="button" id="btn-shortcuts" class="btn-link">Shortcuts</button>
     <label class="switch">
       <input type="checkbox" id="show-empty" role="switch" />
       <span class="switch-track" aria-hidden="true"></span>
@@ -89,6 +91,15 @@
         <button type="button" id="filter-all" aria-pressed="true">All</button>
         <button type="button" id="filter-review" aria-pressed="false">Needs review</button>
       </div>
+      <div class="find">
+        <input type="search" id="k1-search" placeholder="Partner or partnership" aria-label="Search by partner or partnership" autocomplete="off" />
+        <select id="k1-sort" aria-label="Sort the K-1s">
+          <option value="file">File order</option>
+          <option value="partner">Partner A to Z</option>
+          <option value="partnership">Partnership A to Z</option>
+          <option value="warnings">Most warnings first</option>
+        </select>
+      </div>
       <ul id="k1-list"></ul>
     </section>
     <section id="k1-detail" aria-label="Selected K-1"></section>
@@ -108,6 +119,20 @@
     </section>
   </div>
 </main>
+
+<dialog id="shortcuts" aria-labelledby="shortcuts-title">
+  <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+  <dl>
+    <dt><kbd>Alt</kbd> <kbd>↓</kbd></dt><dd>Next K-1</dd>
+    <dt><kbd>Alt</kbd> <kbd>↑</kbd></dt><dd>Previous K-1</dd>
+    <dt><kbd>Alt</kbd> <kbd>W</kbd></dt><dd>Next warning</dd>
+    <dt><kbd>Alt</kbd> <kbd>R</kbd></dt><dd>Mark as reviewed</dd>
+    <dt><kbd>Enter</kbd></dt><dd>Save the value you typed</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Leave the value as it was</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo the last correction of this K-1</dd>
+  </dl>
+  <div class="dialog-actions"><button type="button" id="btn-close-shortcuts" class="btn">Close</button></div>
+</dialog>
 
 <!-- Step 3: Export -->
 <main id="screen-export" class="screen narrow export" hidden>

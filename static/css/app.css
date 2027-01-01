@@ -201,6 +201,15 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .filter button:hover { background: var(--page); }
 .filter [aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-dark); font-weight: 600; }
 
+.find { display: grid; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+.find input, .find select { width: 100%; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); font: inherit; }
+#reviewed-progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip-reviewed { background: var(--accent-tint); color: var(--accent-dark); border-color: #b9dad3; }
+.detail-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.original { flex-basis: 100%; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin: 14px 0 20px; }
+kbd { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--page); font: inherit; font-size: 13px; }
+
 #k1-list { overflow-y: auto; flex: 1; }
 .k1-item { position: relative; border-bottom: 1px solid var(--line); }
 .k1-item:hover { background: var(--page); }

@@ -255,7 +255,8 @@ let addingCode = new Set();   // boxes whose "Add a code" form is open
 let currentWarning = null;    // the warning last jumped to: { key, index }
 let outcomes = new Map();     // input id -> 'saved' | 'rejected', for the selected K-1
 
-const needsReview = k => k.notes.length > 0 || k.problems.length > 0;
+// A K-1 a person has ticked off no longer needs review, also with warnings left.
+const needsReview = k => !k.reviewed && (k.notes.length > 0 || k.problems.length > 0);
 const selectedK1 = () => k1s.find(k => k.file_id === selectedId);
 
 function fileName(k) {
@@ -265,6 +266,7 @@ const partnerTitle = k => k.partner_name || (k.problems.length ? fileName(k) : '
 
 function statusOf(k) {
   if (k.problems.length) return { text: 'Could not be read', kind: 'error' };
+  if (k.reviewed) return { text: 'Reviewed', kind: 'reviewed' };
   if (k.notes.length) return { text: 'Needs review', kind: 'warning' };
   return { text: 'No warnings', kind: 'done' };
 }
@@ -275,6 +277,8 @@ async function loadPreview() {
 
 function openReview() {
   onlyReview = false;
+  $('k1-search').value = '';
+  sortList('file');
   $('show-empty').checked = false;
   selectK1(k1s[0].file_id);
   const failed = k1s.filter(k => k.problems.length);
@@ -428,13 +432,49 @@ function warningNavHtml(k) {
   </div>`;
 }
 
+// ── Finding a K-1 ──
+// The order is worked out when it is chosen, so a K-1 doesn't jump away when one of
+// its warnings is fixed.
+let listOrder = [];
+const SORTS = {
+  file: () => 0,
+  partner: (a, b) => partnerTitle(a).localeCompare(partnerTitle(b)),
+  partnership: (a, b) => (a.partnership_name || '').localeCompare(b.partnership_name || '')
+    || partnerTitle(a).localeCompare(partnerTitle(b)),
+  warnings: (a, b) => (b.notes.length + b.problems.length) - (a.notes.length + a.problems.length),
+};
+function sortList(by) {
+  $('k1-sort').value = by;
+  listOrder = [...k1s].sort(SORTS[by]).map(k => k.file_id);
+}
+
+function listedK1s() {
+  const wanted = $('k1-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = k => wanted.every(w => `${k.partner_name} ${k.partnership_name} ${k.problems.length ? fileName(k) : ''}`
+    .toLowerCase().includes(w));
+  // The open K-1 stays listed after its last warning is fixed, until another is opened.
+  return listOrder.map(id => k1s.find(k => k.file_id === id))
+    .filter(k => k && found(k) && (!onlyReview || needsReview(k) || k.file_id === selectedId));
+}
+
+function openNeighbour(step) {
+  const listed = listedK1s();
+  if (!listed.length) return;
+  const at = listed.findIndex(k => k.file_id === selectedId);
+  const next = listed[at < 0 ? 0 : at + step];
+  if (!next) return;
+  selectK1(next.file_id);
+  $(`k1-${next.file_id}`).focus();
+}
+
 function renderList() {
   $('filter-all').textContent = `All (${k1s.length})`;
   $('filter-review').textContent = `Needs review (${k1s.filter(needsReview).length})`;
   $('filter-all').setAttribute('aria-pressed', String(!onlyReview));
   $('filter-review').setAttribute('aria-pressed', String(onlyReview));
-  // The open K-1 stays listed after its last warning is fixed, until another is opened.
-  const listed = k1s.filter(k => !onlyReview || needsReview(k) || k.file_id === selectedId);
+  const readable = k1s.filter(k => !k.problems.length);
+  $('reviewed-progress').textContent = `${readable.filter(k => k.reviewed).length} of ${readable.length} reviewed`;
+  const listed = listedK1s();
   $('k1-list').innerHTML = listed.map(k => {
     const status = statusOf(k);
     const count = k.notes.length ? `<button type="button" class="btn-link k1-count" id="count-${escapeHtml(k.file_id)}"
@@ -446,7 +486,7 @@ function renderList() {
       <span class="k1-partnership">${escapeHtml(k.partnership_name || (k.problems.length ? '' : fileName(k)))}</span>
       <span class="k1-status"><span class="chip chip-${status.kind}">${status.text}</span></span>
     </button> ${count}</li>`;
-  }).join('') || '<li class="nothing">No K-1s need review.</li>';
+  }).join('') || `<li class="nothing">${$('k1-search').value.trim() ? 'No K-1 matches your search.' : 'No K-1s need review.'}</li>`;
 }
 
 const noteHtml = n => `<p class="note" tabindex="-1" data-warning="${escapeHtml(warningKey(n))}">${escapeHtml(n.message)}</p>`;
@@ -465,7 +505,9 @@ function valueHtml(field, fv, id, extra = '', label = '') {
   const input = field.text
     ? `<textarea rows="1" ${attrs} ${field.editable ? '' : 'readonly'}>${escapeHtml(value)}</textarea>`
     : `<input type="text" ${attrs} value="${escapeHtml(value)}" />`;
-  return input + (VALUE_NOTES[state] ? `<span class="value-note ${state}">${VALUE_NOTES[state]}</span>` : '');
+  const original = !fv.corrected ? '' : `<span class="original">${fv.original == null ? 'Added by hand'
+    : `Read from the PDF: ${escapeHtml(String(fv.original).trim() || 'blank')}`}</span>`;
+  return input + (VALUE_NOTES[state] ? `<span class="value-note ${state}">${VALUE_NOTES[state]}</span>` : '') + original;
 }
 
 function addCodeHtml(field, label) {
@@ -518,6 +560,11 @@ function detailHtml(k) {
     <h2>${escapeHtml(partnerTitle(k))}</h2>
     <p>${facts}</p>
     <span class="chip chip-${status.kind}">${status.text}</span>
+    ${k.problems.length ? '' : `<div class="detail-actions">
+      <button type="button" class="btn btn-small" id="btn-reviewed" data-review="${k.reviewed ? '' : 'on'}">${
+        k.reviewed ? 'Not reviewed yet' : 'Mark as reviewed'}</button>
+      <button type="button" class="btn btn-small" id="btn-undo" ${k.can_undo ? '' : 'disabled'}>Undo last correction</button>
+    </div>`}
   </header>${warningNavHtml(k)}`;
   if (k.problems.length) return head + k.problems.map(p => `<p class="message message-error">${escapeHtml(p)}</p>`).join('');
 
@@ -622,6 +669,49 @@ function save(edit, inputId, text) {
   return saves;
 }
 
+// Something done to the open K-1 that isn't typing a value. It waits its turn
+// behind the edits, so "reviewed" never overtakes the value that was just typed.
+function act(url, body, done, failed) {
+  const id = selectedId;
+  saves = saves.then(async () => {
+    let message = failed;
+    let answer = null;
+    try {
+      const resp = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file_id: id, ...body }),
+      });
+      if (resp.ok) { answer = await resp.json(); message = done(answer); }
+      await loadPreview();
+    } catch {
+      message = NOT_RESPONDING;
+      answer = null;
+    }
+    await pointerReleased();
+    $('save-status').textContent = message;
+    showMessage('review-alert', answer ? '' : message);
+    renderListKeepingFocus();
+    if (selectedK1()) renderDetail();
+    return answer;
+  });
+  return saves;
+}
+
+const setReviewed = on => act('/reviewed', { reviewed: on },
+  () => (on ? 'Marked as reviewed' : 'Not marked as reviewed any more'), 'The mark was not saved.');
+
+async function undo() {
+  await saves;
+  if (!selectedK1().can_undo) return;
+  const id = selectedId;
+  outcomes = new Map();
+  const answer = await act('/undo', {}, a => {
+    const field = FIELDS.find(f => f.key === a.field_key);
+    return `Undone: ${`${field.item} ${field.name}`.trim()}`;
+  }, 'The correction was not undone.');
+  const row = answer && id === selectedId && $('k1-detail').querySelector(`[data-field="${answer.field_key}"]`);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
 function renderListKeepingFocus() {
   const focused = document.activeElement;
   const id = focused && $('k1-list').contains(focused) ? focused.id : null;
@@ -685,6 +775,9 @@ detail.addEventListener('keydown', e => {
 });
 
 detail.addEventListener('click', e => {
+  const mark = e.target.closest('[data-review]');
+  if (mark) return setReviewed(mark.dataset.review === 'on');
+  if (e.target.closest('#btn-undo')) return undo();
   const jump = e.target.closest('[data-warning-step]');
   if (jump) return goToWarning(Number(jump.dataset.warningStep));
   const open = e.target.closest('[data-open-code]');
@@ -720,6 +813,33 @@ function setFilter(review) {
 $('filter-all').addEventListener('click', () => setFilter(false));
 $('filter-review').addEventListener('click', () => setFilter(true));
 $('show-empty').addEventListener('change', () => renderDetail());
+$('k1-search').addEventListener('input', () => renderList());
+$('k1-sort').addEventListener('change', () => { sortList($('k1-sort').value); renderList(); });
+$('btn-shortcuts').addEventListener('click', () => $('shortcuts').showModal());
+$('btn-close-shortcuts').addEventListener('click', () => $('shortcuts').close());
+
+document.addEventListener('keydown', e => {
+  if (screen !== 'review' || $('shortcuts').open) return null;
+  const run = action => { e.preventDefault(); return action(); };
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.key === 'ArrowDown') return run(() => openNeighbour(1));
+    if (e.key === 'ArrowUp') return run(() => openNeighbour(-1));
+    if (e.code === 'KeyW') return run(() => goToWarning(1));
+    if (e.code === 'KeyR' && !selectedK1().problems.length) return run(() => {
+      // Leave the open field first, so its text is saved before the mark is set.
+      if (document.activeElement && document.activeElement.dataset.key) document.activeElement.blur();
+      return setReviewed(!selectedK1().reviewed);
+    });
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    // Text still being typed has its own undo in the browser.
+    const typing = document.activeElement;
+    const isText = typing && ['INPUT', 'TEXTAREA'].includes(typing.tagName) && !typing.readOnly;
+    if (isText && (typing.dataset.shown === undefined || typing.value.trim() !== typing.dataset.shown)) return null;
+    return run(undo);
+  }
+  return null;
+});
 
 $('btn-to-export').addEventListener('click', async () => {
   await saves;   // the last edit must be in the file

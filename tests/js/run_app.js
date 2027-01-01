@@ -39,8 +39,21 @@ function applyEdit({ file_id, field_key, code, occurrence = 0, value }) {
     if (!target) fv.push(target = { code, confidence: 'high' });
     fv = target;
   }
-  Object.assign(fv, { value, corrected: true });
+  const before = { fv, old: { ...fv }, notes: k1.notes, field_key };
+  Object.assign(fv, { value, corrected: true, original: fv.original ?? fv.value });
   k1.notes = k1.notes.filter(n => n.field !== field_key);
+  (undos[file_id] ||= []).push(before);
+  Object.assign(k1, { can_undo: true, reviewed: false });
+}
+
+const undos = {};
+function applyUndo({ file_id }) {
+  const k1 = preview.find(k => k.file_id === file_id);
+  const { fv, old, notes, field_key } = undos[file_id].pop();
+  for (const key of Object.keys(fv)) delete fv[key];
+  Object.assign(fv, old);
+  Object.assign(k1, { notes, can_undo: undos[file_id].length > 0, reviewed: false });
+  return { field_key };
 }
 
 async function fetch(url, opts = {}) {
@@ -55,6 +68,11 @@ async function fetch(url, opts = {}) {
   if (url === '/edit') {
     posts.push(JSON.parse(opts.body));
     if (status === 200) applyEdit(posts.at(-1));
+  }
+  if (url === '/undo' && status === 200) body = applyUndo(JSON.parse(opts.body));
+  if (url === '/reviewed' && status === 200) {
+    const { file_id, reviewed } = JSON.parse(opts.body);
+    preview.find(k => k.file_id === file_id).reviewed = reviewed;
   }
   const text = JSON.stringify(body);
   return { ok: status === 200, status, json: async () => JSON.parse(text) };
@@ -87,6 +105,9 @@ const actions = {
   blur: id => $(id).blur(),
   key: async (id, key) => { await $(id).fire('keydown', { key }); await settle(); },
   click: id => $(id).click(),
+  press: async e => { await document.fire('keydown', { key: '', code: '', ...e }); await settle(); },
+  search: async text => { $('k1-search').value = text; await $('k1-search').fire('input'); },
+  sort: async by => { $('k1-sort').value = by; await $('k1-sort').fire('change'); },
   pick: async id => {
     const { name, type, value } = $(id).attrs;
     const e = $(id);
@@ -126,6 +147,9 @@ function report() {
     progressHtml: $('progress-list').innerHTML,
     list: $('k1-list').children.map(li => ({
       text: text(li), id: li.children[0]?.dataset.id, current: li.children[0]?.attrs['aria-current'] === 'true' })),
+    reviewed: text($('reviewed-progress')),
+    originals: detail.querySelectorAll('.original').map(text),
+    actions: detail.querySelectorAll('.detail-actions').flatMap(d => d.children.map(b => [text(b), b.disabled])),
     filters: [text($('filter-all')), text($('filter-review'))],
     listHtml: $('k1-list').innerHTML,
     detailHtml: detail.innerHTML,
