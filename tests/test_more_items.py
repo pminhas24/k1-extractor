@@ -1,5 +1,6 @@
 """Items J, M and N, Box 21, the Final and Amended checkboxes, liability columns and the tax year."""
 import os
+import re
 
 import pytest
 
@@ -221,3 +222,80 @@ def test_item_n_printed_a_row_too_low_is_not_read_into_the_next_row(tmp_path, am
     result = extract_k1(_form_pdf(tmp_path, {"text": text}))
     for key in ("item_n_beginning", "item_n_ending"):
         assert _value(result, key) == "" and _warnings(result, key)
+
+
+def _with_note(tmp_path, width):
+    """A typed note (annotation) "X", centred on the Final K-1 box of the blank 2025 form."""
+    with open(os.path.join(PDF_DIR, gen.IRS_2025_FORM), "rb") as f:
+        data = gen.build_flattened_2025_form(f.read(), {})
+    trailer = data[data.rindex(b"trailer"):data.rindex(b"startxref")]
+    number = lambda pattern, text: int(re.search(pattern, text).group(1))  # noqa: E731
+    size, last = number(rb"/Size (\d+)", trailer), number(rb"startxref\s+(\d+)", data[data.rindex(b"startxref"):])
+    catalog = gen._obj_body(data, number(rb"/Root (\d+) 0 R", trailer))
+    page = number(rb"/Kids\s*\[(\d+) 0 R\]", gen._obj_body(data, number(rb"/Pages (\d+) 0 R", catalog)))
+    start = data.rindex(b"\n%d 0 obj\n" % page)
+    body = data[start:data.index(b"endobj", start)].split(b"obj\n", 1)[1].strip()
+    note = (b"<< /Type /Annot /Subtype /FreeText /Rect [%f %d %f %d] /Contents (X) /DA (/Helv 9 Tf 0 g) >>"
+            % (328 - width / 2, gen.FORM_H - 49, 328 + width / 2, gen.FORM_H - 35))
+    out, offsets = bytearray(data), []
+    for num, content in ((size, note), (page, body[:-2] + b"/Annots [%d 0 R]>>" % size)):
+        offsets.append((num, len(out)))
+        out += b"%d 0 obj\n" % num + content + b"\nendobj\n"
+    table = len(out)
+    trailer = re.sub(rb"/Prev \d+", b"/Prev %d" % last, trailer.replace(b"/Size %d" % size, b"/Size %d" % (size + 1)))
+    out += b"xref\n" + b"".join(b"%d 1\n%010d 00000 n \n" % o for o in offsets) + trailer
+    out += b"startxref\n%d\n%%%%EOF\n" % table
+    path = tmp_path / "note.pdf"
+    path.write_bytes(out)
+    return str(path)
+
+
+@pytest.mark.parametrize("width", [12, 60, 100, 250])
+def test_a_note_typed_on_a_box_is_not_an_empty_box(tmp_path, width):
+    result = extract_k1(_with_note(tmp_path, width))
+    assert _value(result, "final_k1") == "" and len(_warnings(result, "final_k1")) == 1
+
+
+@pytest.mark.parametrize("mark", ["\\225", "v", "/", "*", "Y", "+", "-", "4"])
+def test_any_character_in_a_box_keeps_it_from_being_empty(tmp_path, mark):
+    result = extract_k1(_form_pdf(tmp_path, {"text": [(326, gen.FORM_H - 45, 9, mark)]}))
+    if "\\" in mark:
+        result = _shape(tmp_path, "BT /helv 10 Tf 0 g 325.5 747 Td (\\225) Tj ET")
+    assert _value(result, "final_k1") == "" and len(_warnings(result, "final_k1")) == 1
+
+
+@pytest.mark.parametrize("points", [
+    [(325, 33), (328, 37), (334, 28)], [(333, 38), (340, 46)], [(324, 31), (332, 39)]])
+def test_a_stroke_right_beside_a_box_is_not_ignored(tmp_path, points):
+    result = _drawn(tmp_path, points)
+    assert _value(result, "final_k1") == "" and len(_warnings(result, "final_k1")) == 1
+
+
+def test_a_letter_as_large_as_the_box_is_not_the_box(tmp_path):
+    for x in (324, 324.5, 325, 325.5, 326):
+        result = extract_k1(_form_pdf(tmp_path, {"text": [(x, gen.FORM_H - 45, 9, "Y")]}))
+        assert _value(result, "final_k1") == "" and len(_warnings(result, "final_k1")) == 1
+
+
+def _shape(tmp_path, operators):
+    plain = gen.form_2025_ops
+    gen.form_2025_ops = lambda values: plain(values) + "\nq " + operators + " Q"
+    try:
+        return extract_k1(_form_pdf(tmp_path, {}))
+    finally:
+        gen.form_2025_ops = plain
+
+
+@pytest.mark.parametrize("w, h", [(5, 3), (3, 3), (6, 6), (7, 2)])
+def test_a_filled_mark_in_a_box_keeps_it_from_being_empty(tmp_path, w, h):
+    result = _shape(tmp_path, f"0 g {328 - w / 2} {gen.FORM_H - 42 - h / 2} {w} {h} re f")
+    assert _value(result, "final_k1") == "Yes" or not _value(result, "final_k1") and _warnings(result, "final_k1")
+
+
+def test_liabilities_printed_two_rows_too_high_do_not_vanish(tmp_path):
+    text = []
+    for key, amount in (("liability_nonrecourse_beginning", "1101"), ("liability_qualified_nonrecourse_beginning", "2101")):
+        _, x1, top, bottom = gen.FORM_2025_LEFT_BOXES[key]
+        text.append((x1 - 2 - gen._helv_width(amount, 8), gen.FORM_H - gen._baseline_for(top, bottom, 8) + 24, 8, amount))
+    result = extract_k1(_form_pdf(tmp_path, {"text": text}))
+    assert any("1101" in w for w in result.warnings)

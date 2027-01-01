@@ -62,7 +62,7 @@ def find_tax_year(printed_words: list) -> tuple:
 
 # ------------------------------------------------------------------ checkboxes
 
-_NEAR_A_BOX = 9.0        # a mark this close to a box, but not in it, may belong to it
+_NEAR_A_BOX = 10.0       # a mark this close to a box, but not in it, may belong to it
 
 
 def _checkbox(words: list, x0: float, row: float, checkboxes: dict) -> tuple:

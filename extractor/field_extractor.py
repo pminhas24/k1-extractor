@@ -1060,7 +1060,7 @@ def stray_numbers(printed_words: list, claimed_ids: set, label_bboxes: dict, lim
     rows = {k: bb for k, bb in label_bboxes.items() if k.startswith(_ROW_PREFIXES)}
     part3_left = min((bb["x0"] for bb in boxes.values()), default=float("inf")) - _BOX_NUMBER_GAP
     part3_top = min((_doctop(bb) for bb in boxes.values()), default=float("inf")) - 15
-    money_top = min((_doctop(bb) for bb in rows.values()), default=float("inf")) - 25
+    money_top = min((_doctop(bb) for bb in rows.values()), default=float("inf")) - 45
     # Below the form's own last line there is only what the software prints there.
     form_end = min((_doctop(bb) - 3 for bb in find_all_label_positions(
         printed_words, "For Paperwork Reduction Act Notice")), default=float("inf"))

@@ -68,11 +68,23 @@ def _encoded(image) -> tuple:
     return "image/png", buffer.getvalue()
 
 
-def _same_as_extractor(page) -> bool:
-    """Do positions read by the extractor fit the drawn page? Not when the page is
-    turned, when only part of it is shown, or when its corner isn't at 0, 0."""
-    return page.get_rotation() == 0 and all(abs(a) < 0.1 for a in page.get_mediabox()[:2]) and all(
-        abs(a - b) < 0.1 for a, b in zip(page.get_mediabox(), page.get_cropbox()))
+def _same_as_extractor(page, read) -> bool:
+    """Do positions read by the extractor (from read, pdfplumber's page) fit the drawn page?
+    Not when the page is turned, when only part of it is shown, or when its corner isn't
+    at 0, 0. pdfplumber also knows a page size that is set for the whole PDF; PDFium's own
+    boxes leave that out."""
+    shown = (0, 0, *page.get_size())
+    return page.get_rotation() == 0 and not read.rotation and all(
+        abs(float(a) - b) < 0.1 for box in (read.mediabox, read.cropbox) for a, b in zip(box, shown, strict=True))
+
+
+def _pages_as_read(content: bytes) -> list:
+    import pdfplumber
+    try:
+        with pdfplumber.open(io.BytesIO(content)) as pdf:
+            return list(pdf.pages)
+    except Exception:
+        return []
 
 
 def draw(path: str, form_pages, keep) -> dict:
@@ -97,6 +109,7 @@ def draw(path: str, form_pages, keep) -> dict:
             count = len(pdf)
     except Exception:
         return {}
+    as_read = _pages_as_read(content)
     try:
         for number in sorted(range(1, count + 1), key=lambda n: (n not in form_pages, n)):
             info = pages[number] = {"width": 0, "height": 0, "exact": False, "problem": NOT_DRAWN}
@@ -104,7 +117,8 @@ def draw(path: str, form_pages, keep) -> dict:
                 with _pdfium:         # page by page, so another session isn't kept waiting
                     page = pdf[number - 1]
                     width, height = page.get_size()
-                    info.update(width=round(width, 1), height=round(height, 1), exact=_same_as_extractor(page))
+                    info.update(width=round(width, 1), height=round(height, 1),
+                                exact=len(as_read) == count and _same_as_extractor(page, as_read[number - 1]))
                     scale = min(SCALE, LONGEST_SIDE / max(width, height))
                     bitmap = page.render(scale=scale, grayscale=True)
                     image = bitmap.to_pil().convert("L")      # a copy of its own

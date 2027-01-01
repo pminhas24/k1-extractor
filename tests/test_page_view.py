@@ -201,3 +201,15 @@ def test_a_page_that_does_not_start_at_zero_gets_no_marks(client, box):
     (row,) = read(client, ("t.pdf", data))
     assert row["pages"]
     assert not [k for k, fv in row["fields"].items() for v in (fv if isinstance(fv, list) else [fv]) if v["box"]]
+
+
+@pytest.mark.parametrize("box, marks", [
+    (b"/MediaBox [0 0 612 792]", True), (b"/MediaBox [50 0 662 792]", False), (b"/MediaBox [0 100 612 892]", False),
+    (b"/MediaBox [0 0 612 792] /CropBox [20 100 592 772]", False), (b"/MediaBox [0 0 612 792] /Rotate 90", False)])
+def test_a_page_size_set_for_the_whole_pdf_counts_too(client, box, marks):
+    """The same boxes as above, but on the parent of the pages, where a page inherits them."""
+    data = fixture("drake.pdf").replace(b"/MediaBox [0 0 612 792]", b" " * 23)
+    data = data.replace(b"/Type /Pages", b"/Type /Pages " + box)
+    (row,) = read(client, ("t.pdf", data))
+    found = [k for k, fv in row["fields"].items() for v in (fv if isinstance(fv, list) else [fv]) if v["box"]]
+    assert row["pages"] and bool(found) == marks

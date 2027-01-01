@@ -11,8 +11,8 @@ not a journal. Date every entry `YYYY-MM-DD`. Never delete Lessons.
   passes. Not pushed. Parneet pushes, merges, tags and releases.
 - **Pass 1 (build):** all 8 features committed. Feature 8 is reduced: the blank Forms 1120-S and 1041 K-1 are
   missing from `tests/pdfs/`, so those forms are only named, never read.
-- **Pass 2 (fix everything):** list below done. Verifier round 1 (e801f38): FAIL, six findings, all fixed with tests.
-- **Full `pytest` suite:** 1527 tests (2026-12-31), 1296 before v1.1. Run it from a folder
+- **Pass 2 (fix everything):** list below done. Verifier round 1 (e801f38): FAIL, six findings. Round 2 (4faaf20): FAIL, two of them only partly fixed, and outdated docs. All fixed with tests.
+- **Full `pytest` suite:** 1553 tests (2026-12-31), 1296 before v1.1. Run it from a folder
   outside the repo if `config/bounds_2024.json` exists locally (see Facts).
 
 ## Pass 2 list (version 1.1)

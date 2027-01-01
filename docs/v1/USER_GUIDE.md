@@ -295,7 +295,7 @@ Under a corrected value you see what was read from the PDF. **"Undo last correct
 |---|---|
 | Alt + ↓ or ↑ | Next or previous K-1 |
 | Alt + W | Next warning |
-| Alt + R | Mark as reviewed |
+| Alt + R | Mark as reviewed, or take the mark away |
 | Enter, Esc | Save the value you typed, or leave it as it was |
 | Ctrl + Z | Undo the last correction |
 | Ctrl + S | Save my work |

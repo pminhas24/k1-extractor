@@ -162,7 +162,7 @@ Orchestrated by `extract_all_k1s()` in `extractor/orchestrator.py`. Each call pr
 
 #### Pass 3 — Label-Driven Field Extraction (`extractor/field_extractor.py`)
 
-Pass 3 is the core extraction logic. It processes the concatenated word list from all pages in the partner's page group.
+Pass 3 is the core extraction logic. It processes the words of the K-1's own form page.
 
 **`find_label_position(words, label)`**
 
@@ -199,6 +199,10 @@ Used for the answers printed below their label: `partnership_name`, `partner_nam
 **`extract_multi_code_pairs(section_words)`**
 
 Boxes 11, 13, 14, 15, 17, 18, 19 and 20 contain multiple letter-coded entries (e.g., `"Z  12,000"`, `"AH  3,500"`). This function groups the section words into lines using `_words_to_lines()`, then applies `_MULTI_CODE_RE = re.compile(r"^([A-Z]{1,2})\s+([\d,.()\- ]+)")` to each line. Returns a list of `{code, value}` dicts, which the orchestrator wraps into `MultiCodeField` objects. Each section is bounded to its own column (from 30 pt left of its label, where the code box sits, to the next column) and from its label down to the next label or box number in that column, so codes never leak into the next box or across Part III's columns. `extract_multi_code_section()` also returns amounts found on a line with no code letter; the orchestrator never guesses a code for them and warns instead, naming the amount.
+
+**Checkboxes: Item G, Item M, Final and Amended K-1**
+
+For every checkbox, only ink that clearly is a tick counts as one: a check glyph, an X, a dark-filled box, or a stroke in the middle of the box and not much larger. Any other character, dark shape, picture, note or crossing line on a box makes it *unclear*: the value is blank with a warning, never "No". A background that covers more than half the page is ignored.
 
 **Item G — partner type on the 2025 form (`read_item_g`, `checkboxes.py`)**
 
@@ -304,17 +308,17 @@ Example: `python calibrate.py samples/2024 2024`
 
 ## 4. Flask API Routes
 
-All routes are in `app.py`. Session state is stored in the module-level `_sessions` dict, keyed by a UUID stored in the Flask session cookie. Each session has four sub-dicts: `uploads`, `results`, `corrections`, `status`.
+All routes are in `app.py`. Session state is stored in the module-level `_sessions` dict, keyed by a UUID stored in the Flask session cookie. Each session holds `uploads`, `results`, `corrections`, `status`, `pages` (page sizes) and `last_year` (the file open in Compare). The page pictures are in `page_images.PageImages`, by session.
 
 | Route | Method | Input | Output |
 |---|---|---|---|
 | `GET /` | — | — | Renders `templates/index.html` |
-| `POST /reset` | — | — | Clears all session state (uploads, results, status, corrections); returns `{"ok": true}` |
+| `POST /reset` | — | — | Clears everything of the session, with its page pictures and last year's file; returns `{"ok": true}` |
 | `POST /upload` | multipart/form-data `files` | One or more PDF files | `{"file_ids": [...]}` — each file gets a UUID; saved to its own folder (`client_files.new_folder()`) and deleted when its extraction ends |
 | `POST /extract` | JSON `{"file_ids": [...]}` | List of file IDs from /upload | `{"ok": true}` immediately; extraction runs in a background `threading.Thread` |
 | `GET /status` | — | — | `{file_id: status_string, ...}` where status is one of `"pending"`, `"extracting"`, `"done"`, `"warning"`, `"error"` |
 | `GET /preview` | — | — | JSON array of all extraction result dicts (serialized `ExtractionResult` objects), each with its `file_id`, `warnings` and `calibrated`, plus `notes` and `problems`: the warnings and errors in plain English |
-| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"], ["occurrence"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added; `occurrence` picks one of several equal codes). Names and ID numbers are updated on the result too. Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The page only posts a value that really changed |
+| `POST /edit` | JSON `{"file_id", "field_key", "value", ["code"], ["occurrence"]}` | — | Updates the field in session and sets `corrected: true`. Multi-code fields need `code` (400 without it; an unknown code is added; `occurrence` picks one of several equal codes). Names and ID numbers are updated on the result too. Unknown `file_id` or `field_key` → 404. The blank placeholder `—` is refused (400). The page only posts a value that really changed Refused with 400: a code that is blank or over 10 characters, text that can't be saved, and a tax year that isn't four digits |
 | `GET /export` | `?layout=sheet\|tabs\|files&show=filled\|all\|choose&fields=box_1,...` | — | Streams `k1_export.xlsx`, or `k1_export.zip` for `files`. Defaults: `sheet`, `filled`. An unknown choice → 400 |
 | `GET /export/counts` | Same as `/export` | — | `{shown, hidden, left_out, kept}`: field counts, ID numbers left out, unticked fields that stay visible because of a warning |
 | `POST /undo` | JSON `{"file_id"}` | — | Takes back the K-1's last correction, with its warnings |
@@ -386,7 +390,7 @@ Built in `excel/workbook_builder.py` with openpyxl.
 
 **Temp files:** `client_files.py` keeps each upload in this run's own temp folder, deletes it when its extraction ends, and clears folders of earlier runs at startup. See SECURITY.md, section 5. A PDF is read once; a second `/extract` for the same id does nothing.
 
-**Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something other than a widget, a drawn box, a check glyph or strokes inside the box, is reported as "could not be read reliably" rather than guessed.
+**Item G checkboxes:** On the 2025 form the partner type is read from checkbox evidence. A PDF that prints the check as an image, or flattens it into something the app doesn't recognise as a tick, is reported as "could not be read reliably" rather than guessed.
 
 **In-memory sessions:** All session data lives in the `_sessions` module dict. Restarting the server loses all in-progress work. Only downloads persist: Excel, CSV and the saved-work file.
 
