@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from checks import full_id, plain_name, value_of
 from extractor.orchestrator import _amount_number
-from form_labels import GROUPS, TEXT_FIELDS, field_name, form_item
+from form_labels import GROUPS, TEXT_FIELDS, field_name, form_item, problem_text
 
 EMPTIED, NEW, UNCLEAR, CHANGED = "Filled last year, empty now", "New this year", "Unclear, check the PDF", "Changed"
 
@@ -21,7 +21,7 @@ _TICKS = frozenset({"final_k1", "amended_k1"})      # "No" is an empty box
 def _match_key(k1: dict):
     """(key, None), or (None, why this K-1 can't be matched)."""
     if k1["errors"]:
-        return None, "This PDF could not be read."
+        return None, problem_text(k1["errors"][0])
     partnership = full_id(k1["partnership_ein"])
     if not partnership:
         return None, "The partnership's EIN is missing or incomplete."

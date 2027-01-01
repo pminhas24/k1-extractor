@@ -34,4 +34,5 @@ class ExtractionResult:
     warnings: list
     errors: list
     calibrated: bool = True  # False when no config/bounds_YYYY.json exists
+    form: str = "1065"       # which form's Schedule K-1 this is; "" when that isn't known
     form_page: int = 0       # the page the values come from, from 1; 0 when nothing was read

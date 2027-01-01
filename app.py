@@ -144,7 +144,7 @@ def _result_to_dict(result, boxes: bool = True) -> dict:
         "warnings": result.warnings,
         "errors": result.errors,
         "calibrated": getattr(result, "calibrated", True),
-        "form": "1065",
+        "form": result.form,
         "form_page": result.form_page,
         "pages_used": [i + 1 for i in result.pages_used],
         # For the Review screen: the values before any correction, what each
@@ -180,6 +180,7 @@ def _dict_to_result(d: dict):
         partnership_ein=d["partnership_ein"],
         tax_year=d["tax_year"],
         vendor=d["vendor"],
+        form=d.get("form", "1065"),
         pages_used=[],
         fields=fields,
         warnings=d["warnings"],

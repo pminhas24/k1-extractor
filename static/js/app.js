@@ -301,6 +301,7 @@ let currentWarning = null;    // the warning last jumped to: { key, index }
 let outcomes = new Map();     // input id -> 'saved' | 'rejected', for the selected K-1
 
 // A K-1 a person has ticked off no longer needs review, also with warnings left.
+const OTHER_FORMS = ['1120-S', '1041'];
 const needsReview = k => !k.reviewed && (k.notes.length > 0 || k.problems.length > 0);
 const selectedK1 = () => k1s.find(k => k.file_id === selectedId);
 
@@ -310,7 +311,7 @@ function fileName(k) {
 const partnerTitle = k => k.partner_name || (k.problems.length ? fileName(k) : 'Partner name missing');
 
 function statusOf(k) {
-  if (k.problems.length) return { text: 'Could not be read', kind: 'error' };
+  if (k.problems.length) return { text: OTHER_FORMS.includes(k.form) ? 'Not supported' : 'Could not be read', kind: 'error' };
   if (k.reviewed) return { text: 'Reviewed', kind: 'reviewed' };
   if (k.notes.length) return { text: 'Needs review', kind: 'warning' };
   return { text: 'No warnings', kind: 'done' };
@@ -532,7 +533,8 @@ function renderList() {
         ${k.file_id === selectedId ? 'aria-current="true"' : ''}>
       <span class="k1-partner">${escapeHtml(partnerTitle(k))}</span>
       <span class="k1-partnership">${escapeHtml(k.partnership_name || (k.problems.length ? '' : fileName(k)))}</span>
-      <span class="k1-status"><span class="chip chip-${status.kind}">${status.text}</span></span>
+      <span class="k1-status"><span class="chip chip-${status.kind}">${status.text}</span>${
+  k.form ? `<span class="k1-form">Form ${escapeHtml(k.form)}</span>` : ''}</span>
     </button> ${count}</li>`;
   }).join('') || `<li class="nothing">${$('k1-search').value.trim() ? 'No K-1 matches your search.' : 'No K-1s need review.'}</li>`;
 }

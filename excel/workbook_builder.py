@@ -429,10 +429,19 @@ def _count(n: int, thing: str) -> str:
     return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
+def _form_line(result) -> str:
+    return f"Schedule K-1 (Form {result.form})" if result.form else "Form not recognised,"
+
+
+def _not_read(result) -> str:
+    other = result.errors and result.errors[0].startswith("Unsupported form")
+    return f"Not read: Form {result.form}" if other else "Could not be read"
+
+
 def _write_side_by_side(sheet: _Sheet, k1s: list, choice: Choice):
     ws = sheet.ws
     sheet.indented_from = 3
-    sheet.line("Schedule K-1 values", 16, bold=True)
+    sheet.line("Schedule K-1 (Form 1065) values", 16, bold=True)
     sheet.line(f"{_count(len(k1s), 'K-1')}. {CHECK_FIRST}")
     sheet.line("Amber: check against the PDF. Bold green: corrected by hand.", color="5A6967")
     note_row = sheet.line("")
@@ -465,7 +474,7 @@ def _write_k1(sheet: _Sheet, k1: _K1, choice: Choice, names: dict):
     ws = sheet.ws
     sheet.indented_from = 3
     sheet.line(k1.title, 16, bold=True)
-    sheet.line(f"From {_file_label(k1.result, names)}", color="5A6967")
+    sheet.line(f"{_form_line(k1.result)} from {_file_label(k1.result, names)}", color="5A6967")
     scan = next((w for w in k1.result.warnings if w.startswith("scan: ")), None)
     if scan:
         sheet.line(sheet.redact(scan.removeprefix("scan: ")), bold=True, color="7A4B00")
@@ -507,15 +516,15 @@ def _write_overview(sheet: _Sheet, results: list, tabs: dict, choice: Choice, na
     ids = {key: key not in choice.left_out for key in ID_FIELDS}
     header = ["Partner", *([field_name("partner_ein")] if ids["partner_ein"] else []),
               "Partnership", *([field_name("partnership_ein")] if ids["partnership_ein"] else []),
-              "Tax year", "Status", "To check", "File"]
+              "Form", "Tax year", "Status", "To check", "File"]
     rows = []
     for r in results:
         k1 = _K1(r, review_notes(r.warnings, r.fields))
         rows.append([
-            k1.title if not r.errors else "Could not be read",
+            k1.title if not r.errors else _not_read(r),
             *([_value(r, "partner_ein").value] if ids["partner_ein"] else []), r.partnership_name,
             *([_value(r, "partnership_ein").value] if ids["partnership_ein"] else []),
-            _value(r, "tax_year").value, CHECK if r.errors else k1.status, len(k1.notes) + len(r.errors),
+            r.form, _value(r, "tax_year").value, CHECK if r.errors else k1.status, len(k1.notes) + len(r.errors),
             _file_label(r, names)])
     first = sheet.row + 2
     _write_table(sheet, header, rows, "No K-1s.")
@@ -750,7 +759,7 @@ def build_workbook(results: list, layout: str = "tabs", choice: Choice = Choice(
         if overview:
             id_width = {key: [18] if key not in choice.left_out else [] for key in ID_FIELDS}
             first = _Sheet(wb.create_sheet("Overview"), redact, [
-                28, *id_width["partner_ein"], 32, *id_width["partnership_ein"], 10, 18, 10, 30], landscape=True)
+                28, *id_width["partner_ein"], 32, *id_width["partnership_ein"], 9, 10, 18, 10, 30], landscape=True)
         tabs = {}
         for k1 in k1s:
             fallback = re.sub(r"\.pdf$", "", _file_label(k1.result, names), flags=re.I)
@@ -829,7 +838,7 @@ def build_csv(results: list, choice: Choice = Choice(), names: dict = None) -> b
     column = {id(k.result): i for i, k in enumerate(k1s)}
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
-    writer.writerow(["File", "Status", *(f"{row.item} {row.name}".strip() for row in rows), "What to check"])
+    writer.writerow(["File", "Form", "Status", *(f"{row.item} {row.name}".strip() for row in rows), "What to check"])
 
     def value(row, text):
         number = _number(row.key, text, redact)
@@ -840,11 +849,11 @@ def build_csv(results: list, choice: Choice = Choice(), names: dict = None) -> b
     for r in results:
         label = _csv_text(redact(_file_label(r, names)))
         if r.errors:
-            writer.writerow([label, "Could not be read", *[""] * len(rows), problem_text(r.errors[0])])
+            writer.writerow([label, r.form, _not_read(r), *[""] * len(rows), problem_text(r.errors[0])])
             continue
         k1 = k1s[column[id(r)]]
         checks = " | ".join(f"{field}: {message}" for field, message in _to_check(k1, choice))
-        writer.writerow([label, k1.status, *(value(row, row.cells[column[id(r)]][0]) for row in rows),
+        writer.writerow([label, r.form, k1.status, *(value(row, row.cells[column[id(r)]][0]) for row in rows),
                          _csv_text(redact(checks))])
     return buffer.getvalue().encode("utf-8-sig")
 
@@ -854,7 +863,7 @@ def review_sheets(results: list, as_read: list, choice: Choice, names: dict) -> 
     as_read: for each result its fields as they were read from the PDF."""
     redact, sheets = _Redactor(results, choice.left_out), []
     for r, original in zip(results, as_read, strict=True):
-        sheet = {"file": redact(_file_label(r, names)), "problem": problem_text(r.errors[0]) if r.errors else ""}
+        sheet = {"title": _not_read(r), "form": _form_line(r), "file": redact(_file_label(r, names)), "problem": problem_text(r.errors[0]) if r.errors else ""}
         if not r.errors:
             k1 = _K1(r, review_notes(r.warnings, r.fields))
             sections = []

@@ -322,3 +322,4 @@ textarea.value[readonly] { border-color: transparent; background: none; }
 #compare-summary { margin: 12px 0; }
 .other-formats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0; }
 .other-formats p { flex: 1 1 260px; font-size: 13px; color: var(--muted); }
+.k1-form { margin-left: 8px; font-size: 12px; color: var(--muted); }

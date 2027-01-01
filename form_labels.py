@@ -132,5 +132,8 @@ def problem_text(error: str) -> str:
     if error.startswith("No K-1 pages found"):
         return ("No K-1 was found in this PDF. It may be a scanned picture or a different "
                 "form. This app can only read PDFs with selectable text.")
+    if error.startswith("Unsupported form: "):
+        return (f"This is a Schedule K-1 for Form {error.removeprefix('Unsupported form: ')}. This app only reads "
+                f"Form 1065 K-1s, so nothing was read from it.")
     return ("This PDF could not be read. It may be damaged or password-protected. "
             "Open it in a PDF reader, save a new copy and try again.")

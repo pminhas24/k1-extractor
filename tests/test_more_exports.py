@@ -187,7 +187,7 @@ def test_two_candidates_are_not_guessed():
     got = compare.compare({"n": d()}, {"a": d(year="2024"), "b": d(year="2024", box_1="1")})
     assert got["pairs"] == [] and "More than one" in got["only_now"][0]["reason"] and len(got["only_last"]) == 2
     unread = {**d(), "errors": ["x"], "fields": {}}
-    assert compare.compare({"n": unread}, {"a": d()})["only_now"][0]["reason"] == "This PDF could not be read."
+    assert compare.compare({"n": unread}, {"a": d()})["only_now"][0]["reason"].startswith("This PDF could not be read.")
 
 
 @pytest.fixture

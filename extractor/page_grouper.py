@@ -109,6 +109,22 @@ def page_kind(words: list) -> str:
     return OTHER
 
 
+# Schedule K-1 of another form. It has other boxes, so it is named and never read.
+OTHER_FORMS = ("1120-S", "1041")
+_OTHER_TITLE_RE = re.compile(r"\(form (1120-?s|1041)\)")
+_TITLE_BOTTOM = 110.0
+
+
+def other_form(words: list) -> str:
+    """"1120-S" or "1041" when this page's heading says it is that form's Schedule K-1."""
+    heading = [w for w in words if w["top"] < _TITLE_BOTTOM]
+    text = re.sub(r"[\u2010-\u2015\u2212]", "-", _words_to_text(heading)).lower()
+    title = _OTHER_TITLE_RE.search(text)
+    if "schedule k-1" not in text or not title or "1065" in text:
+        return ""
+    return "1041" if title.group(1) == "1041" else "1120-S"
+
+
 def is_k1_header_page(words: list) -> bool:
     """True only on strong evidence that this is the first page of a K-1."""
     return page_kind(words) == FORM

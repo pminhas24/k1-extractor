@@ -128,7 +128,7 @@ def test_an_unreadable_pdf_is_never_dropped_silently():
         (row,) = table(wb["Warnings"])
         assert row[:3] == ["k1-2.pdf", "Not read", "Whole PDF"]
         assert row[3].startswith("No K-1 was found in this PDF.")
-    assert ["Could not be read", "Check"] == [table(reopen([_k1(1), bad])["Overview"], "Partner")[1][i] for i in (0, 5)]
+    assert ["Could not be read", "Check"] == [table(reopen([_k1(1), bad])["Overview"], "Partner")[1][i] for i in (0, 6)]
 
 
 # ------------------------------------------------------------------------ statuses

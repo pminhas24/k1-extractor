@@ -36,7 +36,7 @@ def test_one_sheet_layout_has_the_k1s_and_the_warnings():
 
 def test_tabs_layout_has_overview_a_tab_per_k1_and_warnings():
     wb = build_workbook([_make_result("Alice"), _make_result("Bob")], "tabs")
-    assert wb.sheetnames == ["Overview", "Alice", "Bob", "Warnings"]
+    assert wb.sheetnames == ["Overview", "Alice", "Bob", "Totals", "Warnings"]
 
 
 def test_one_sheet_has_one_column_per_k1():

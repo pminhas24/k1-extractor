@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 
 import pdfplumber
@@ -6,7 +7,7 @@ import pdfplumber
 from extractor.models import ExtractionResult, FieldValue, MultiCodeField
 from extractor.field_map import FIELD_MAP
 from extractor.fingerprint import detect_vendor
-from extractor.page_grouper import FORM, OTHER, group_pages
+from extractor.page_grouper import FORM, OTHER, group_pages, other_form
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
 from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
@@ -529,10 +530,11 @@ def _page_list(indices: list) -> str:
 LOOKS_LIKE_A_SCAN = "This looks like a scan. Enter it by hand."
 
 
-def _page_warnings(group, looks=None) -> list:
+def _page_warnings(group, looks=None, others=None) -> list:
     """What the reader must know about the pages no value was read from.
 
-    looks: what extractor.scans says about each page of the PDF."""
+    looks: what extractor.scans says about each page of the PDF.
+    others: {page: form} for pages that are another form's K-1."""
     looks = looks or {}
     warnings = []
     title = "Schedule K-1 (Form 1065)"
@@ -561,11 +563,19 @@ def _page_warnings(group, looks=None) -> list:
         warnings.append(f"pages: No page in this PDF is clearly the first page of {title}. "
                         f"{_page_list([group.main_page_index])} comes closest, but nothing was read "
                         f"from it. If it is a K-1, enter it by hand.")
+    others = others or {}
+    for form in dict.fromkeys(others[i] for i in pages if others.get(i)):
+        named = [i for i in pages if others.get(i) == form]
+        one = len(named) == 1
+        warnings.append(f"pages: {_page_list(named)} {'looks' if one else 'look'} like a Schedule K-1 for Form {form}. "
+                        f"This app only reads Form 1065 K-1s, so nothing was read from {'it' if one else 'them'}.")
     for index in group.unclear_page_indices:
+        if others.get(index):
+            continue
         warnings.append(f"pages: {_page_list([index])} may be the first page of another K-1, but that "
                         f"isn't certain. Nothing was read from it. Check the PDF, and enter it by hand "
                         f"if it is one.")
-    unclear = set(group.unclear_page_indices) | unread      # already named, or empty
+    unclear = set(group.unclear_page_indices) | unread | {i for i in pages if others.get(i)}      # already named, or empty
     before = [i for i in group.leading_page_indices if i not in unclear]
     after = [i for i in group.continuation_page_indices if i not in unclear]
     if before:
@@ -580,7 +590,7 @@ def _page_warnings(group, looks=None) -> list:
 
 
 def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                   page_checkboxes=None, page_forms=None, looks=None) -> ExtractionResult:
+                   page_checkboxes=None, page_forms=None, looks=None, others=None) -> ExtractionResult:
     """Run Pass 3 + 4 over one page group's form page only (no cross-partner bleed)."""
     page_indices = sorted([*group.leading_page_indices, group.main_page_index,
                            *group.continuation_page_indices])
@@ -608,7 +618,7 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
             warnings.append(f"tax_year: {problem}")
     else:
         warnings = []       # nothing was read: one reason is clearer than a list of missing items
-    warnings = _page_warnings(group, looks) + [_form_warning(p) for p in form_problems] + warnings
+    warnings = _page_warnings(group, looks, others) + [_form_warning(p) for p in form_problems] + warnings
 
     partner_name_fv = fields.get("partner_name")
     partnership_name_fv = fields.get("partnership_name")
@@ -628,6 +638,7 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
         warnings=warnings,
         errors=[],
         calibrated=bounds is not None,
+        form="1065" if group.kind == FORM else "",
         form_page=main + 1 if group.kind == FORM else 0,
     )
 
@@ -649,7 +660,7 @@ def _error_result(pdf_path: str, message: str, vendor: str = "unknown",
         source_file=pdf_path, partner_name="", partner_ein="",
         partnership_name="", partnership_ein="", tax_year=tax_year,
         vendor=vendor, pages_used=[], fields={}, warnings=[],
-        errors=[message],
+        errors=[message], form="",
     )
 
 
@@ -678,6 +689,12 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
             if not groups:
                 return [_error_result(pdf_path, "No K-1 pages found in PDF")]
 
+            others = {i: form for i, words in raw_pages if (form := other_form(words))}
+            if others and all(group.kind != FORM for group in groups):
+                # The whole PDF is another form's K-1 (or several).
+                return [replace(_error_result(pdf_path, f"Unsupported form: {form}"), form=form)
+                        for form in dict.fromkeys(others.values())]
+
             results = []
             for group in groups:
                 # Pass 1: fingerprint, from the K-1 itself. A cover letter before it
@@ -689,10 +706,10 @@ def extract_all_k1s(pdf_path: str, config_dir: str = "config") -> list:
                 bounds = load_bounds(tax_year, config_dir=config_dir)
                 try:
                     result = _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
-                                            page_checkboxes, page_forms, looks)
+                                            page_checkboxes, page_forms, looks, others)
                 except Exception as exc:  # one bad partner must not drop the others
                     result = _error_result(pdf_path, str(exc), vendor=vendor, tax_year=tax_year)
-                    result.warnings = _page_warnings(group, looks)
+                    result.warnings = _page_warnings(group, looks, others)
                 if bounds is None:
                     _mark_uncalibrated(result)
                 results.append(result)

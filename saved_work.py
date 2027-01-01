@@ -11,6 +11,7 @@ import re
 import uuid
 
 from extractor.field_map import FIELD_MAP
+from extractor.page_grouper import OTHER_FORMS
 from version import VERSION
 
 APP = "K-1 Extractor saved work"
@@ -21,15 +22,16 @@ MAX_K1S = 2000
 MAX_TEXT = 20000            # characters in one value or warning; /edit keeps to it too
 _MAX_LIST = 5000            # warnings, codes or undo steps of one K-1
 
-FORMS = ("1065",)
+FORMS = ("1065", "", *OTHER_FORMS)      # "" when it isn't known
 FIELDS = (*FIELD_MAP, "tax_year")
 IDENTITY = ("partner_name", "partner_ein", "partnership_name", "partnership_ein")
 YEAR_RE = re.compile(r"(?:(?:19|20)[0-9]{2})?")
 _CONFIDENCES = ("high", "low", "not_found", "not_calibrated")
 
-# The only two reading errors there are, by what the person is told. The raw text of
+# The only reading errors there are, by what the person is told. The raw text of
 # an error can hold a path of this computer, so it never goes into the file.
-_ERRORS = {"no_k1": "No K-1 pages found in PDF", "unreadable": "This PDF could not be read"}
+_ERRORS = {"no_k1": "No K-1 pages found in PDF", "unreadable": "This PDF could not be read",
+           **{f"form_{form}": f"Unsupported form: {form}" for form in OTHER_FORMS}}
 
 NOT_OURS = "This is not a saved-work file of K-1 Extractor. Nothing was opened."
 DAMAGED = "This saved-work file is damaged or was changed outside the app. Nothing was opened."
@@ -64,7 +66,7 @@ def dump(results: dict, labels: dict) -> bytes:
         k1s.append({
             "file": files.index(upload), "form": k.get("form", "1065"), "vendor": k["vendor"],
             "calibrated": k.get("calibrated", True), "reviewed": k.get("reviewed", False),
-            "error": "" if not errors else "no_k1" if errors[0].startswith("No K-1 pages") else "unreadable",
+            "error": "" if not errors else next((e for e, text in _ERRORS.items() if text == errors[0]), "unreadable"),
             "fields": _plain_fields(k["fields"]) if not errors else {},
             "as_read": _plain_fields(k.get("as_read", k["fields"])) if not errors else {},
             "warnings": list(k["warnings"]),
@@ -143,6 +145,7 @@ def _k1(value, files: int) -> dict:
     _need(type(value["form"]) is str and value["form"] in FORMS)
     error = value["error"]
     _need(type(error) is str and error in ("", *_ERRORS))
+    _need(error == f"form_{value['form']}" if value["form"] in OTHER_FORMS else not error.startswith("form_"))
     fields = _fields(value["fields"], bool(error))
     history = []
     for step in _list(value["history"]):

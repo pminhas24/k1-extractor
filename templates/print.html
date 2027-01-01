@@ -14,12 +14,12 @@
 {% for s in sheets %}
 <article>
   {% if s.problem %}
-  <h1>Could not be read</h1>
+  <h1>{{ s.title }}</h1>
   <p class="from">{{ s.file }}</p>
   <p class="checks">{{ s.problem }}</p>
   {% else %}
   <h1>{{ s.partner }}</h1>
-  <p class="from">{{ s.partnership }}{{ ', ' if s.partnership }}from {{ s.file }}. Printed {{ today }}.</p>
+  <p class="from">{{ s.partnership }}{{ ', ' if s.partnership }}{{ s.form }} from {{ s.file }}. Printed {{ today }}.</p>
   {% if s.checks %}
   <section class="checks">
     <h2>To check ({{ s.checks | length }})</h2>
