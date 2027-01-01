@@ -130,6 +130,10 @@ function report() {
     listHtml: $('k1-list').innerHTML,
     detailHtml: detail.innerHTML,
     detailText: text(detail),
+    page: { label: text($('page-label')), hint: text($('page-hint')), text: text($('page-view')),
+      shown: isShown($('page-view')), src: $('page-view').querySelectorAll('img').map(e => e.attrs.src)[0] || null,
+      width: $('page-view').querySelectorAll('.sheet').map(e => e.attrs.style)[0] || null,
+      mark: ($('page-view').querySelector('#page-mark') || { attrs: {} }).attrs.style || null },
     groups: detail.querySelectorAll('h3').map(text),
     fields: Object.fromEntries(detail.querySelectorAll('[data-field]').map(row => [row.dataset.field, {
       label: text(row.querySelector('.field-label')),

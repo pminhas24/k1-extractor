@@ -10,7 +10,7 @@ from extractor.page_grouper import FORM, OTHER, group_pages
 from extractor.checkboxes import collect_checkboxes
 from extractor.form_fields import collect_form_words, has_form
 from extractor.scans import BLANK, PICTURE, RECOGNISED, SCAN, page_look
-from extractor.identity import find_tin, item_area_bottom, looks_like_address
+from extractor.identity import find_tin, item_area_bottom, looks_like_address, tin_words
 from extractor.field_extractor import (
     find_field_label,
     read_item_g,
@@ -73,6 +73,23 @@ _ITEM_G_WARNINGS = {
 def _form_warning(problem: str) -> str:
     return (f"form_fields: {problem}, so typed values may be missing. Print the PDF to a "
             f"new PDF (this flattens the form) and upload that, or check every value by hand.")
+
+
+def _place(words: list) -> tuple | None:
+    """The box around some words on their page, or None. A typed value has the place
+    of its form field: where its letters are drawn inside the field isn't known."""
+    spots = []
+    for w in filter(None, words):
+        if "form_rect" in w:
+            offset = w["doctop"] - w["top"]
+            x0, top, x1, bottom = w["form_rect"]
+            spots.append((x0, top - offset, x1, bottom - offset))
+        else:
+            spots.append((w["x0"], w["top"], w["x1"], w["bottom"]))
+    if not spots:
+        return None
+    return (*(round(float(min(s[i] for s in spots)), 1) for i in (0, 1)),
+            *(round(float(max(s[i] for s in spots)), 1) for i in (2, 3)))
 
 
 def _placed_amounts(words: list) -> tuple:
@@ -160,6 +177,13 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
     """
     fields = {}
     warnings = []
+
+    def read(value, confidence, words):
+        """A value with the place it was read from. For a box left blank, the place
+        of what was found there."""
+        box = _place(words)
+        return FieldValue(value=value, confidence=confidence, page=page_number if box else 0, box=box)
+
     all_words = join_split_parentheses(all_words)
     # Labels and box numbers are printed on the page, never typed into a field.
     printed_words = [w for w in all_words if "form_field" not in w]
@@ -219,10 +243,8 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
 
         if field_key == "partner_type" and item_g is not None:
             if item_g["status"] == "checked":
-                fields[field_key] = FieldValue(
-                    value=item_g["value"],
-                    confidence=_confidence(field_key, label_bbox, bounds, warnings),
-                )
+                fields[field_key] = read(
+                    item_g["value"], _confidence(field_key, label_bbox, bounds, warnings), [item_g["mark"]])
             else:
                 fields[field_key] = FieldValue(value="", confidence="low")
                 warnings.append(_ITEM_G_WARNINGS[item_g["status"]])
@@ -257,13 +279,14 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             if section_end == float("inf"):
                 section_words = drop_page_numbers(section_words, label_bbox, printed_words)
             claimed_ids.update(id(w) for w in section_words)
-            unread = []
+            unread, places = [], []
             codes, orphans = extract_multi_code_section(
-                [w for w in section_words if "form_field" in w or id(w) not in form_sentences], unread)
+                [w for w in section_words if "form_field" in w or id(w) not in form_sentences], unread, places)
             fields[field_key] = [
                 MultiCodeField(code=c["code"], value=c["value"],
-                               confidence=_confidence(field_key, label_bbox, bounds, warnings))
-                for c in codes
+                               confidence=_confidence(field_key, label_bbox, bounds, warnings),
+                               page=page_number, box=_place(words))
+                for c, words in zip(codes, places, strict=True)
             ]
             if orphans:
                 warnings.append(
@@ -299,7 +322,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                     own_number="", label_ids=structural_ids)
                 near = [w for w in near if w not in not_amounts]
             if near:
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", box_words + near)
                 found = [w["text"] for w in box_words + near]
                 warnings.append(
                     f"{field_key}: found {', '.join(found)} close to this row but not clearly "
@@ -308,7 +331,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 )
                 continue
             if doubtful and len(doubtful) == len(box_words):
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", box_words)
                 refers = [reference_text(printed_words, references[field_key][0], structural_ids)] \
                     if references.get(field_key) else []
                 numbers = [w["text"] for w in doubtful if not any(w["text"] in r.split() for r in refers)]
@@ -327,19 +350,19 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             if beginning:
                 # The export holds one amount per liability, so a beginning
                 # balance must never be passed off as the ending one.
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", box_words)
                 warnings.append(
                     f"{field_key}: found {', '.join(values + unread)}, including an amount in "
                     f"the Beginning column. Check the PDF and enter the ending amount by hand."
                 )
             elif unread:
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", box_words)
                 warnings.append(
                     f"{field_key}: found \"{'; '.join(unread + values)}\", which is not one "
                     f"clear amount. Check the PDF and enter it by hand."
                 )
             elif not values and references.get(field_key):
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", references[field_key])
                 warnings.append(
                     f"{field_key}: found "
                     f"\"{reference_text(printed_words, references[field_key][0], structural_ids)}\" instead "
@@ -348,12 +371,10 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
             elif not values:
                 fields[field_key] = FieldValue(value="", confidence="not_found")
             elif len(values) == 1:
-                fields[field_key] = FieldValue(
-                    value=values[0],
-                    confidence=_confidence(field_key, label_bbox, bounds, warnings),
-                )
+                fields[field_key] = read(
+                    values[0], _confidence(field_key, label_bbox, bounds, warnings), box_words)
             else:
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", box_words)
                 warnings.append(
                     f"{field_key}: found more than one amount for this box "
                     f"({', '.join(values)}). Check the PDF and enter the right one by hand."
@@ -366,36 +387,41 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
                 wid for k, ids in label_word_ids_by_field.items() if k != field_key
                 for wid in ids
             }
+            value_words = []
             raw_value = find_value_right(
                 all_words, label_bbox, value_type=value_type,
                 exclude_word_ids=other_label_word_ids,
-                right_limit=right_limits[field_key],
-            ) or find_form_value_under(all_words, label_bbox)
+                right_limit=right_limits[field_key], found=value_words,
+            ) or find_form_value_under(all_words, label_bbox, found=value_words)
         else:
             # Items B, E and F: only text inside the item's own area counts.
             right_limit = right_limits[field_key]
             value_labels = [bb for k, bb in found_labels.items()
                             if k.startswith(("box_", "capital_", "liability_"))]
+            line_words = []
             lines = text_lines_below(
                 all_words, label_bbox, right_limit,
                 item_area_bottom(printed_words, label_bbox, value_labels, right_limit),
-                form_ids=structural_ids)
+                form_ids=structural_ids, found=line_words)
+            value_words = line_words[0] if lines else []
             texts = [text for text, _ in lines]
             raw_value, cut_off = lines[0] if lines else ("", False)
             problem = ""
             if field_key == "partner_ein":
                 raw_value, cut_off = next(filter(None, map(find_tin, texts)), ""), False
+                if raw_value:
+                    value_words = next(filter(None, map(tin_words, line_words)))
                 if texts and not raw_value:
                     problem = "is not an SSN or EIN"
             elif raw_value and looks_like_address(raw_value, texts[1] if texts[1:] else ""):
                 problem = "looks like an address, not a name"
             if problem:
-                fields[field_key] = FieldValue(value="", confidence="low")
+                fields[field_key] = read("", "low", line_words[0])
                 warnings.append(f"{field_key}: found \"{texts[0]}\", which {problem}. "
                                 f"Check the PDF and enter it by hand.")
                 continue
             if cut_off:
-                fields[field_key] = FieldValue(value=raw_value, confidence="low")
+                fields[field_key] = read(raw_value, "low", value_words)
                 warnings.append(
                     f"{field_key}: the text runs into Part III and was cut off there. "
                     f"Check the PDF and complete it by hand."
@@ -407,7 +433,7 @@ def _extract_fields(all_words: list, bounds: dict | None, checkboxes: dict | Non
 
         confidence = _confidence(field_key, label_bbox, bounds, warnings)
 
-        fields[field_key] = FieldValue(value=raw_value, confidence=confidence)
+        fields[field_key] = read(raw_value, confidence, value_words)
 
     total_warning = _capital_total_warning(fields)
     if total_warning:
@@ -555,6 +581,7 @@ def _extract_group(pdf_path, raw_pages, group, vendor, tax_year, bounds,
         warnings=warnings,
         errors=[],
         calibrated=bounds is not None,
+        form_page=main + 1 if group.kind == FORM else 0,
     )
 
 

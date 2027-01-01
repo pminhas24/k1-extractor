@@ -72,13 +72,18 @@
       <span class="switch-track" aria-hidden="true"></span>
       Show empty boxes
     </label>
+    <label class="switch">
+      <input type="checkbox" id="show-pdf" role="switch" checked />
+      <span class="switch-track" aria-hidden="true"></span>
+      Show the PDF
+    </label>
     <button type="button" id="btn-to-export" class="btn btn-primary">Continue to export</button>
   </div>
   <p id="check-banner" class="message">Please check these values against the PDF before using them.</p>
   <p id="review-alert" class="message message-error" role="alert" hidden></p>
   <p id="save-status" class="visually-hidden" role="status"></p>
 
-  <div class="review-panes">
+  <div class="review-panes" id="review-panes">
     <section class="k1-pane" aria-label="K-1s">
       <div class="filter" role="group" aria-label="Which K-1s to list">
         <button type="button" id="filter-all" aria-pressed="true">All</button>
@@ -87,6 +92,20 @@
       <ul id="k1-list"></ul>
     </section>
     <section id="k1-detail" aria-label="Selected K-1"></section>
+    <section id="page-pane" aria-label="The K-1's PDF">
+      <div class="page-tools">
+        <button type="button" id="page-prev" class="btn btn-small" aria-label="Previous page">&lt;</button>
+        <span id="page-label" role="status"></span>
+        <button type="button" id="page-next" class="btn btn-small" aria-label="Next page">&gt;</button>
+        <span class="zoom">
+          <button type="button" id="zoom-out" class="btn btn-small" aria-label="Zoom out">−</button>
+          <button type="button" id="zoom-fit" class="btn btn-small">Fit width</button>
+          <button type="button" id="zoom-in" class="btn btn-small" aria-label="Zoom in">+</button>
+        </span>
+      </div>
+      <p id="page-hint" class="page-hint"></p>
+      <div id="page-view" tabindex="0" role="group" aria-label="Page"></div>
+    </section>
   </div>
 </main>
 

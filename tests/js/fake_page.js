@@ -1,7 +1,7 @@
 // A small page for running static/js/app.js under Node with nothing installed:
 // it parses the real template and supports only what app.js uses (selectors made
 // of a tag, #id, .class and [attr="value"]; bubbling events; focus).
-const VOID = new Set(['meta', 'link', 'input', 'br', 'path', 'rect']);
+const VOID = new Set(['meta', 'link', 'input', 'br', 'path', 'rect', 'img']);
 const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#34;': '"', '&amp;': '&' };
 const decode = s => s.replace(/&(?:lt|gt|quot|amp|#39|#34);/g, m => ENTITIES[m]);
 const camel = s => s.replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -79,6 +79,7 @@ class Element {
     if (active === this) return;
     if (active) active.blur();
     this.page.document.activeElement = this;
+    this.page.pending.push(this.fire('focusin'));
   }
   blur() {
     if (this.page.document.activeElement !== this) return;

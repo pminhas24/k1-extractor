@@ -101,6 +101,17 @@ def item_area_bottom(printed_words: list, label_bbox: dict, value_labels: list,
     return min(ends)
 
 
+def tin_words(words: list) -> list:
+    """Those words of a line that make up the SSN or EIN find_tin finds in it."""
+    match = _TIN_RE.search(" ".join(w["text"] for w in words))
+    found, at = [], 0
+    for w in words:
+        if match and at < match.end() and at + len(w["text"]) > match.start():
+            found.append(w)
+        at += len(w["text"]) + 1
+    return found
+
+
 def find_tin(text: str) -> str:
     """The SSN or EIN in a line of text, masked or not, or ""."""
     match = _TIN_RE.search(text)

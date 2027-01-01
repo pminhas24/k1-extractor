@@ -293,7 +293,86 @@ function selectK1(id) {
   renderList();
   renderDetail();
   $('k1-detail').scrollTop = 0;
+  const pages = selectedK1().pages || [];
+  shownPage = (pages.find(p => p.is_form) || pages[0] || {}).number || 0;
+  place = null;
+  renderPage();
 }
+
+// ── The PDF beside the values ──
+const ZOOMS = [1, 1.5, 2, 3];
+let zoom = ZOOMS[0];
+let shownPage = 0;       // page number in the PDF; 0 when there is no page to show
+let place = null;        // where the chosen value was read: { page, box } or null
+let chosenField = null;  // the chosen field's row, by K-1 and key
+
+const pageOf = (k, number) => (k.pages || []).find(p => p.number === number);
+
+function pageHint(k, page) {
+  if (!page) return '';
+  if (place) return place.page === shownPage ? '' : `The chosen value was read on page ${place.page}.`;
+  if (chosenField) return 'The place of this value on the page isn\'t known.';
+  return page.is_form ? 'Choose a value to see where it was read.' : 'Nothing was read from this page.';
+}
+
+function renderPage() {
+  const k = selectedK1();
+  const pages = k.pages || [];
+  const at = pages.findIndex(p => p.number === shownPage);
+  const page = pages[at];
+  $('page-label').textContent = page
+    ? `Page ${page.number}${page.is_form ? ' (K-1)' : ''}, ${at + 1} of ${pages.length}` : 'No page';
+  $('page-prev').disabled = at <= 0;
+  $('page-next').disabled = at < 0 || at === pages.length - 1;
+  $('zoom-out').disabled = zoom === ZOOMS[0];
+  $('zoom-in').disabled = zoom === ZOOMS.at(-1);
+  $('page-hint').textContent = pageHint(k, page);
+  if (!page || page.problem) {
+    $('page-view').innerHTML = `<p class="nothing">${escapeHtml(page ? page.problem : NO_PAGE)}</p>`;
+    return;
+  }
+  let mark = '';
+  if (place && place.page === page.number) {
+    const [x0, top, x1, bottom] = place.box;
+    const percent = (n, of) => `${(100 * n / of).toFixed(2)}%`;
+    mark = `<div id="page-mark" style="left:${percent(x0, page.width)};top:${percent(top, page.height)};width:${
+      percent(x1 - x0, page.width)};height:${percent(bottom - top, page.height)}"></div>`;
+  }
+  const src = `/page/${encodeURIComponent(k.file_id)}/${page.number}`;
+  $('page-view').innerHTML = `<div class="sheet" style="width:${zoom * 100}%;aspect-ratio:${page.width}/${page.height}">
+    <img src="${escapeHtml(src)}" alt="Page ${page.number} of ${escapeHtml(fileName(k))}" />${mark}</div>`;
+  const view = $('page-view'), box = $('page-mark');
+  if (box) {
+    view.scrollTop = box.offsetTop - view.clientHeight / 2;
+    view.scrollLeft = box.offsetLeft - view.clientWidth / 2;
+  }
+}
+
+const NO_PAGE = 'There is no page to show for this K-1.';
+
+function choosePlace(input) {
+  const [page, ...box] = (input.dataset.place || '').split(',').map(Number);
+  place = page && pageOf(selectedK1(), page) ? { page, box } : null;
+  chosenField = input.id;
+  if (place) shownPage = place.page;
+  renderPage();
+}
+
+function turnPage(step) {
+  const pages = selectedK1().pages || [];
+  const next = pages[pages.findIndex(p => p.number === shownPage) + step];
+  if (next) { shownPage = next.number; renderPage(); $('page-view').scrollTop = 0; }
+}
+$('page-prev').addEventListener('click', () => turnPage(-1));
+$('page-next').addEventListener('click', () => turnPage(1));
+function setZoom(next) { zoom = next; renderPage(); }
+$('zoom-in').addEventListener('click', () => setZoom(ZOOMS[Math.min(ZOOMS.indexOf(zoom) + 1, ZOOMS.length - 1)]));
+$('zoom-out').addEventListener('click', () => setZoom(ZOOMS[Math.max(ZOOMS.indexOf(zoom) - 1, 0)]));
+$('zoom-fit').addEventListener('click', () => setZoom(ZOOMS[0]));
+$('show-pdf').addEventListener('change', () => {
+  $('page-pane').hidden = !$('show-pdf').checked;
+  $('review-panes').classList.toggle('without-pdf', !$('show-pdf').checked);
+});
 
 // ── Going from warning to warning ──
 const warningKey = n => `${n.field}|${n.group}|${n.message}`;
@@ -379,7 +458,8 @@ function valueHtml(field, fv, id, extra = '', label = '') {
   const outcome = outcomes.get(id);
   const state = outcome === 'rejected' ? 'rejected'
     : fv.corrected ? 'corrected' : fv.confidence === 'low' ? 'check' : '';
-  const attrs = `id="${id}" data-key="${field.key}" data-shown="${escapeHtml(value)}" ${extra}
+  const place = fv.box ? `data-place="${escapeHtml([fv.page, ...fv.box].join(','))}"` : '';
+  const attrs = `id="${id}" data-key="${field.key}" data-shown="${escapeHtml(value)}" ${extra} ${place}
     class="value ${field.text ? '' : 'amount'} ${state} ${outcome === 'saved' ? 'saved' : ''}"
     aria-label="${escapeHtml(label)}" placeholder="${BLANK}" autocomplete="off" spellcheck="false"`;
   const input = field.text
@@ -584,6 +664,10 @@ async function addCode(key) {
 
 const detail = $('k1-detail');
 
+detail.addEventListener('focusin', e => {
+  if (!rendering && e.target.dataset.key) choosePlace(e.target);
+});
+
 detail.addEventListener('focusout', e => {
   if (!rendering && e.target.dataset.key) return commitValue(e.target);
 });
@@ -718,6 +802,8 @@ $('btn-start-over').addEventListener('click', async () => {
   k1s = [];
   selectedId = null;
   drawnId = null;
+  $('page-view').innerHTML = '';
+  place = null;
   showMessage('upload-error', '');
   showMessage('upload-note', '');
   renderFileList();

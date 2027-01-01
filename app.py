@@ -12,6 +12,7 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 import client_files
+import page_images
 from version import VERSION
 from extractor.orchestrator import extract_all_k1s, _capital_total_warning
 from extractor.models import FieldValue, MultiCodeField
@@ -37,6 +38,9 @@ _IDENTITY_KEYS = frozenset({"partner_name", "partner_ein", "partnership_name", "
 
 # In-memory session store keyed by session UUID.
 _sessions: dict = {}
+
+# Pictures of the pages being reviewed: in memory only, see page_images.py.
+_images = page_images.PageImages()
 
 
 @app.before_request
@@ -76,22 +80,40 @@ def _cleanup_uploads(data: dict) -> None:
         client_files.delete_folder(os.path.dirname(upload["path"]), wait=0)
 
 
+def _image_owner(data: dict) -> str:
+    return data.setdefault("image_owner", str(uuid.uuid4()))
+
+
+def _forget_everything(data: dict) -> None:
+    """Drop this session's K-1s, page pictures and uploads that weren't read."""
+    _cleanup_uploads(data)
+    for key in ("uploads", "results", "status", "corrections", "pages"):
+        data[key] = {}
+    _images.drop(_image_owner(data))
+
+
 def _get_session() -> dict:
     sid = session.get("id")
     if not sid or sid not in _sessions:
         sid = str(uuid.uuid4())
         session["id"] = sid
-        _sessions[sid] = {"uploads": {}, "results": {}, "corrections": {}, "status": {}}
+        _sessions[sid] = {"uploads": {}, "results": {}, "corrections": {}, "status": {}, "pages": {}}
     return _sessions[sid]
 
 
-def _result_to_dict(result) -> dict:
-    """Serialize an ExtractionResult to a plain dict for JSON responses."""
+def _result_to_dict(result, boxes: bool = True) -> dict:
+    """Serialize an ExtractionResult to a plain dict for JSON responses.
+
+    boxes: False when positions don't fit the drawn page; then none is passed on."""
+    def place(fv) -> dict:
+        return {"page": fv.page, "box": list(fv.box)} if boxes and fv.box else {"page": 0, "box": None}
+
     fields = {}
     for key, fv in result.fields.items():
         if isinstance(fv, list):
             fields[key] = [
-                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": mc.corrected}
+                {"code": mc.code, "value": mc.value, "confidence": mc.confidence, "corrected": mc.corrected,
+                 **place(mc)}
                 for mc in fv
             ]
         else:
@@ -99,6 +121,7 @@ def _result_to_dict(result) -> dict:
                 "value": fv.value,
                 "confidence": fv.confidence,
                 "corrected": fv.corrected,
+                **place(fv),
             }
     return {
         "source_file": result.source_file,
@@ -112,6 +135,8 @@ def _result_to_dict(result) -> dict:
         "warnings": result.warnings,
         "errors": result.errors,
         "calibrated": getattr(result, "calibrated", True),
+        "form_page": result.form_page,
+        "pages_used": [i + 1 for i in result.pages_used],
     }
 
 
@@ -156,12 +181,7 @@ def index():
 
 @app.route("/reset", methods=["POST"])
 def reset():
-    data = _get_session()
-    _cleanup_uploads(data)
-    data["uploads"] = {}
-    data["results"] = {}
-    data["status"] = {}
-    data["corrections"] = {}
+    _forget_everything(_get_session())
     return jsonify({"ok": True})
 
 
@@ -208,6 +228,8 @@ def extract():
         # Start over can come while a PDF is being read.
         return data["uploads"].get(fid) is upload_info
 
+    owner = _image_owner(data)
+
     def _run():
         for fid, upload_info in to_read:
             if _still_wanted(fid, upload_info):
@@ -222,7 +244,14 @@ def extract():
                     [fid] if len(results) == 1
                     else [f"{fid}:{i + 1}" for i in range(len(results))]
                 )
-                found = {rid: _result_to_dict(result) for rid, result in zip(result_ids, results)}
+                # The last moment to draw the pages: the PDF is deleted right after this.
+                pages = {}
+                if _still_wanted(fid, upload_info):
+                    pages = page_images.draw(
+                        upload_info["path"], {r.form_page for r in results},
+                        lambda number, picture, is_form, fid=fid: _images.add(owner, fid, number, picture, is_form))
+                found = {rid: _result_to_dict(result, boxes=pages.get(result.form_page, {}).get("exact", False))
+                         for rid, result in zip(result_ids, results)}
                 if any(r.errors for r in results):
                     status = "error"
                 elif any(r.warnings for r in results):
@@ -230,7 +259,7 @@ def extract():
                 else:
                     status = "done"
             except Exception as exc:
-                status = "error"
+                status, pages = "error", {}
                 found = {fid: {
                     "source_file": upload_info["path"],
                     "partner_name": "", "partner_ein": "",
@@ -243,7 +272,10 @@ def extract():
                 client_files.delete_folder(os.path.dirname(upload_info["path"]))
             if _still_wanted(fid, upload_info):
                 data["results"].update(found)
+                data.setdefault("pages", {})[fid] = pages
                 data["status"][fid] = status
+            if not _still_wanted(fid, upload_info):
+                _images.drop(owner, fid)
 
     t = threading.Thread(target=_run, daemon=True)
     t.start()
@@ -256,6 +288,27 @@ def status():
     return jsonify(data["status"])
 
 
+def _pages_of(data: dict, fid: str, result: dict) -> list:
+    """The pages that belong to one K-1: its form page and its own attachments."""
+    drawn = data.get("pages", {}).get(fid.split(":")[0], {})
+    return [{"number": n, "is_form": n == result.get("form_page"), "width": drawn[n]["width"],
+             "height": drawn[n]["height"], "problem": drawn[n]["problem"]}
+            for n in result.get("pages_used", []) if n in drawn]
+
+
+@app.route("/page/<file_id>/<int:number>")
+def page_picture(file_id, number):
+    """One page of one K-1. Pages of another partner in the same PDF are refused."""
+    data = _get_session()
+    result = data["results"].get(file_id)
+    picture = None
+    if result and number in result.get("pages_used", []):
+        picture = _images.get(_image_owner(data), file_id.split(":")[0], number)
+    if picture is None:
+        return "This page isn't available.", 404
+    return send_file(io.BytesIO(picture[1]), mimetype=picture[0], max_age=0)
+
+
 @app.route("/preview")
 def preview():
     data = _get_session()
@@ -263,6 +316,7 @@ def preview():
         {
             **result,
             "file_id": fid,
+            "pages": _pages_of(data, fid, result),
             # The same warnings and errors in plain English, tied to their field.
             "notes": review_notes(result["warnings"], result["fields"]),
             "problems": [problem_text(e) for e in result["errors"]],

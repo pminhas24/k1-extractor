@@ -56,7 +56,7 @@ def find_label_position(words: list, label: str) -> dict | None:
 
 def find_value_right(
     words: list, label_bbox: dict, value_type: str = "amount", exclude_word_ids=None,
-    right_limit: float = float("inf"),
+    right_limit: float = float("inf"), found: list | None = None,
 ) -> str:
     """Return the value to the right of label_bbox.
 
@@ -90,6 +90,8 @@ def find_value_right(
 
     right_limit: x where the next column starts (see column_right_limits); a
     text answer never reaches past it.
+
+    found: a list that receives the words of a text answer.
     """
     label_mid_y = (label_bbox["top"] + label_bbox["bottom"]) / 2
 
@@ -145,10 +147,12 @@ def find_value_right(
         [w for w in candidates if abs(w["top"] - nearest["top"]) < 3],
         key=lambda w: w["x0"],
     )
+    if found is not None:
+        found.extend(same_line)
     return " ".join(w["text"] for w in same_line)
 
 
-def find_form_value_under(words: list, label_bbox: dict) -> str:
+def find_form_value_under(words: list, label_bbox: dict, found: list | None = None) -> str:
     """First line of the form field whose box starts right under the label.
 
     On the 2025 form the item A answer sits on the line below its label, not to
@@ -165,11 +169,15 @@ def find_form_value_under(words: list, label_bbox: dict) -> str:
     if not under:
         return ""
     first = min(under, key=lambda w: (w["form_rect"][1], w["top"], w["x0"]))
-    return " ".join(w["text"] for w in under if w["form_line"] == first["form_line"])
+    answer = [w for w in under if w["form_line"] == first["form_line"]]
+    if found is not None:
+        found.extend(answer)
+    return " ".join(w["text"] for w in answer)
 
 
 def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("inf"),
-                     bottom_limit: float = float("inf"), form_ids=frozenset()) -> list:
+                     bottom_limit: float = float("inf"), form_ids=frozenset(),
+                     found: list | None = None) -> list:
     """The printed or typed lines below a label, top to bottom, as (text, cut_off).
 
     A line starts near the label's left edge and runs to its end, however wide
@@ -177,7 +185,8 @@ def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("
     too wide to be a space between words. cut_off is True when the text itself
     runs on past right_limit. Text whose middle is below bottom_limit (doctop of
     the next item) belongs to that item and is left out. form_ids: id(word) of
-    the form's own labels and box numbers, which never continue a line."""
+    the form's own labels and box numbers, which never continue a line.
+    found: a list that receives each line's words."""
     label_bottom = _mid(label_bbox) + (label_bbox["bottom"] - label_bbox["top"]) / 2
     below = sorted(
         (w for w in words if w.get("doctop", w["top"]) > label_bottom
@@ -210,6 +219,8 @@ def text_lines_below(words: list, label_bbox: dict, right_limit: float = float("
             kept.append(w)
         if kept:
             lines.append((" ".join(w["text"] for w in kept), cut_off))
+            if found is not None:
+                found.append(kept)
     return lines
 
 
@@ -318,6 +329,14 @@ def _option_state(option_x0: float, row_center: float, boxes: list, marks: list)
     )
 
 
+def option_mark(option_x0: float, row_center: float, boxes: list, marks: list) -> dict | None:
+    """The ticked box (or the mark, when no box is drawn) left of an option's text."""
+    near = [o for o in [*boxes, *marks]
+            if o["x0"] >= option_x0 - _ITEM_G_REGION_WIDTH and o["x1"] <= option_x0 + 1.0
+            and abs(_vcenter(o) - row_center) <= _ITEM_G_ROW_TOLERANCE]
+    return near[0] if near else None
+
+
 def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
     """Read the 2025 Item G checkbox pair.
 
@@ -332,7 +351,7 @@ def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
     Returns None when there is no Item G checkbox row (older layouts), so the
     caller can fall back to the legacy label. Otherwise returns
     {"value": str, "status": "checked" | "none" | "both" | "unreadable",
-     "label_bbox": dict}.
+     "label_bbox": dict, "mark": dict of the ticked box (only when "checked")}.
     """
     checkboxes = checkboxes or {}
     boxes = list(checkboxes.get("boxes", []))
@@ -362,9 +381,11 @@ def read_item_g(words: list, checkboxes: dict | None = None) -> dict | None:
     if general_checked and limited_checked:
         return {"value": "", "status": "both", "label_bbox": g_bbox}
     if general_checked:
-        return {"value": ITEM_G_GENERAL, "status": "checked", "label_bbox": g_bbox}
+        return {"value": ITEM_G_GENERAL, "status": "checked", "label_bbox": g_bbox,
+                "mark": option_mark(general_x0, row_center, boxes, marks)}
     if limited_checked:
-        return {"value": ITEM_G_LIMITED, "status": "checked", "label_bbox": g_bbox}
+        return {"value": ITEM_G_LIMITED, "status": "checked", "label_bbox": g_bbox,
+                "mark": option_mark(limited_bbox["x0"], _vcenter(limited_bbox), boxes, marks)}
     if general_has_box and limited_has_box:
         return {"value": "", "status": "none", "label_bbox": g_bbox}
     return unreadable
@@ -940,19 +961,22 @@ def _is_code_reference(line: str) -> bool:
         _plain(words[0]) == "see" and any(is_reference_word(w) for w in words[1:])))
 
 
-def extract_multi_code_section(section_words: list, unread: list | None = None) -> tuple:
+def extract_multi_code_section(section_words: list, unread: list | None = None,
+                               places: list | None = None) -> tuple:
     """Like extract_multi_code_pairs, but also returns amounts found on a line
     with no code letter (so they can be flagged instead of silently lost).
 
     unread: a list that receives the printed lines that have a code or a statement
-    reference but not one clear amount."""
-    pairs, orphans, unclear, lone_codes = [], [], [], []
-    lines = [_without_form_numbers(words) for words in _code_lines(section_words)]
-    texts = [" ".join(w["text"] for w in words).strip() for words in lines if words]
-    for line in texts:
+    reference but not one clear amount.
+    places: a list that receives each pair's words (the code and its amount)."""
+    pairs, orphans, unclear, lone_codes, pair_words = [], [], [], [], []
+    lines = [words for words in map(_without_form_numbers, _code_lines(section_words)) if words]
+    texts = [" ".join(w["text"] for w in words).strip() for words in lines]
+    for words, line in zip(lines, texts):
         match = _MULTI_CODE_RE.match(line)
         if match and _code_line_amount(match.group(2), line[match.end():]):
             pairs.append({"code": match.group(1), "value": match.group(2).strip()})
+            pair_words.append(words[:1 + len(match.group(2).split())])
         elif match and any(c.isdigit() for c in match.group(2)) or _is_code_reference(line) or (
                 _CODE_RE.match(line.split()[0]) and _amounts_without_code(line)) or any(
                 _GLUED_CODE_RE.match(t) for t in line.split()):
@@ -965,9 +989,11 @@ def extract_multi_code_section(section_words: list, unread: list | None = None) 
     # are printed a line higher or lower than their codes. Then no pair is certain.
     if pairs and (lone_codes or orphans):
         unclear = [t for t in texts if any(c.isdigit() for c in t) or t in lone_codes or t in unclear]
-        pairs, orphans = [], []
+        pairs, orphans, pair_words = [], [], []
     if unread is not None:
         unread.extend(unclear)
+    if places is not None:
+        places.extend(pair_words)
     return pairs, orphans
 
 

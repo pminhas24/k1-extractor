@@ -5,8 +5,9 @@ from dataclasses import dataclass
 class FieldValue:
     value: str
     confidence: str  # "high" | "low" | "not_found"
-    page: int = 0
+    page: int = 0    # page of the PDF, from 1; 0 when the position isn't known
     corrected: bool = False
+    box: tuple = None  # where it was read: (x0, top, x1, bottom) in points on that page
 
 
 @dataclass
@@ -16,6 +17,7 @@ class MultiCodeField:
     confidence: str
     page: int = 0
     corrected: bool = False
+    box: tuple = None
 
 
 @dataclass
@@ -32,3 +34,4 @@ class ExtractionResult:
     warnings: list
     errors: list
     calibrated: bool = True  # False when no config/bounds_YYYY.json exists
+    form_page: int = 0       # the page the values come from, from 1; 0 when nothing was read
